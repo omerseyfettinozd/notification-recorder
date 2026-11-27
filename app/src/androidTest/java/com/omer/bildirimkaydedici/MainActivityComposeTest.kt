@@ -55,6 +55,7 @@ class MainActivityComposeTest {
                 ExtractedNotification(
                     notificationKey = "test|key|group",
                     packageName = "com.whatsapp",
+                    conversationId = null,
                     conversationTitle = "UI Test Grubu",
                     senderName = "Ayşe",
                     title = "UI Test Grubu",

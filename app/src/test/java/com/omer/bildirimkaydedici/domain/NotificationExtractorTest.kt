@@ -168,4 +168,53 @@ class NotificationExtractorTest {
         assertEquals(3, merged.size)
         assertEquals(listOf("İlk mesaj", "Sonradan silinen mesaj", "Üçüncü mesaj"), merged.map { it.body })
     }
+
+    @Test
+    fun whatsappGroupMessagesFromDifferentSendersShareSingleConversationKey() {
+        val msgFromAhmet = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "0|com.whatsapp|1|120363999@g.us|101",
+                packageName = "com.whatsapp",
+                notificationTag = "120363999@g.us",
+                title = "Proje Grubu: Ahmet",
+                bigTitle = null,
+                text = "Akşam hazır mıyız?",
+                bigText = null,
+                subText = null,
+                conversationTitle = null,
+                isGroupConversation = false,
+                isGroupSummary = false,
+                postTime = 10_000L
+            )
+        )
+        val msgFromAyse = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "0|com.whatsapp|1|120363999@g.us|101",
+                packageName = "com.whatsapp",
+                notificationTag = "120363999@g.us",
+                title = "Proje Grubu (2 mesaj): Ayşe",
+                bigTitle = null,
+                text = "Evet hazırım!",
+                bigText = null,
+                subText = null,
+                conversationTitle = "Proje Grubu (2 mesaj)",
+                isGroupConversation = true,
+                isGroupSummary = false,
+                postTime = 20_000L
+            )
+        )
+
+        assertNotNull(msgFromAhmet)
+        assertNotNull(msgFromAyse)
+        requireNotNull(msgFromAhmet)
+        requireNotNull(msgFromAyse)
+
+        assertEquals(msgFromAhmet.conversationKey(), msgFromAyse.conversationKey())
+        assertEquals("Proje Grubu", msgFromAhmet.conversationTitle)
+        assertEquals("Proje Grubu", msgFromAyse.conversationTitle)
+        assertEquals("Ahmet", msgFromAhmet.senderName)
+        assertEquals("Ayşe", msgFromAyse.senderName)
+        assertTrue(msgFromAhmet.isGroupConversation)
+        assertTrue(msgFromAyse.isGroupConversation)
+    }
 }
