@@ -1,12 +1,7 @@
 <resources>
-    <style name="Base.Theme.BildirimKaydedici" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/accent_blue</item>
-        <item name="colorSecondary">@color/accent_cyan</item>
-        <item name="android:colorBackground">@color/bg_main</item>
-        <item name="colorSurface">@color/bg_surface</item>
+    <style name="Theme.BildirimKaydedici" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg_main</item>
         <item name="android:statusBarColor">@color/bg_main</item>
         <item name="android:navigationBarColor">@color/bg_main</item>
     </style>
-
-    <style name="Theme.BildirimKaydedici" parent="Base.Theme.BildirimKaydedici" />
 </resources>
