@@ -17,12 +17,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.os.BundleCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
+import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /**
- * Copies attached notification images (MessagingStyle dataUri and BigPicture bitmaps/icons)
- * into app-private storage before transient system URI grants expire.
+ * Copies attached notification media (images, videos, animated GIFs, voice notes/audio)
+ * into app-private storage via streaming SHA-256 deduplication before transient system URI grants expire.
  */
 class NotificationMediaStore(private val context: Context) {
 
@@ -54,7 +54,7 @@ class NotificationMediaStore(private val context: Context) {
             val combined = compatMessaging.historicMessages + compatMessaging.messages
             combined.forEachIndexed { idx, msg ->
                 val uri = msg.dataUri ?: return@forEachIndexed
-                val saved = saveImageFromUri(uri, msg.dataMimeType)
+                val saved = saveMediaFromUri(uri, msg.dataMimeType)
                 if (saved != null) {
                     messageMedia[idx] = saved
                     extraMediaPaths.add(saved.filePath)
@@ -102,25 +102,85 @@ class NotificationMediaStore(private val context: Context) {
         return null
     }
 
-    fun saveImageFromUri(uri: Uri, mimeHint: String? = null): SavedMedia? {
-        val resolvedMime = mimeHint?.lowercase()?.takeIf { it.isNotBlank() }
-            ?: runCatching { context.contentResolver.getType(uri)?.lowercase() }.getOrNull()
+    fun saveMediaFromUri(uri: Uri, mimeHint: String? = null): SavedMedia? {
+        val resolvedMime = mimeHint?.lowercase()?.trim()?.takeIf { it.isNotBlank() }
+            ?: runCatching { context.contentResolver.getType(uri)?.lowercase()?.trim() }.getOrNull()
 
-        if (resolvedMime != null && !resolvedMime.startsWith("image/") && resolvedMime != "application/octet-stream") {
+        if (resolvedMime != null && !isSupportedMime(resolvedMime) && resolvedMime != "application/octet-stream") {
             return null
         }
 
-        val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { readBoundedBytes(it, MAX_MEDIA_BYTES) }
-        }.onFailure {
-            Log.w(TAG, "Failed reading notification media uri=$uri", it)
-        }.getOrNull() ?: return null
+        val maxAllowedBytes = when {
+            resolvedMime?.startsWith("video/") == true -> MAX_VIDEO_BYTES
+            resolvedMime?.startsWith("audio/") == true -> MAX_AUDIO_BYTES
+            else -> MAX_VIDEO_BYTES
+        }
 
-        if (bytes.isEmpty()) return null
+        val tempFile = File(mediaDir, ".tmp_${System.nanoTime()}")
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            val headerBytes = ByteArrayOutputStream(64)
 
-        val detectedMime = detectImageMimeType(bytes) ?: resolvedMime?.takeIf { it.startsWith("image/") } ?: return null
-        val path = writeDeduplicated(bytes, extensionForMime(detectedMime)) ?: return null
-        return SavedMedia(filePath = path, mimeType = detectedMime)
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { out ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        totalBytes += read
+                        if (totalBytes > maxAllowedBytes) {
+                            Log.w(TAG, "Notification media exceeded $maxAllowedBytes bytes; skipping uri=$uri")
+                            return@use false
+                        }
+                        if (headerBytes.size() < 64) {
+                            headerBytes.write(buffer, 0, minOf(read, 64 - headerBytes.size()))
+                        }
+                        digest.update(buffer, 0, read)
+                        out.write(buffer, 0, read)
+                    }
+                    totalBytes > 0L
+                }
+            } ?: false
+
+            if (!copied || !tempFile.exists() || tempFile.length() == 0L) {
+                tempFile.delete()
+                return null
+            }
+
+            val detectedMime = resolvedMime?.takeIf { isSupportedMime(it) }
+                ?: detectMediaMimeFromHeader(headerBytes.toByteArray(), tempFile)
+                ?: run {
+                    tempFile.delete()
+                    return null
+                }
+
+            val limitForDetected = when {
+                detectedMime.startsWith("video/") -> MAX_VIDEO_BYTES
+                detectedMime.startsWith("audio/") -> MAX_AUDIO_BYTES
+                else -> MAX_IMAGE_BYTES
+            }
+            if (totalBytes > limitForDetected) {
+                tempFile.delete()
+                return null
+            }
+
+            val hashHex = digest.digest().joinToString("") { "%02x".format(it) }.take(28)
+            val ext = extensionForMime(detectedMime)
+            val target = File(mediaDir, "$hashHex.$ext")
+            if (target.exists() && target.length() > 0L) {
+                tempFile.delete()
+            } else if (!tempFile.renameTo(target)) {
+                tempFile.copyTo(target, overwrite = true)
+                tempFile.delete()
+            }
+
+            SavedMedia(filePath = target.absolutePath, mimeType = detectedMime)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed capturing notification media uri=$uri", t)
+            runCatching { tempFile.delete() }
+            null
+        }
     }
 
     fun saveBitmap(bitmap: Bitmap): String? {
@@ -132,10 +192,10 @@ class NotificationMediaStore(private val context: Context) {
         if (!bitmap.compress(format, 92, out)) return null
         val bytes = out.toByteArray()
         if (bytes.isEmpty()) return null
-        return writeDeduplicated(bytes, ext)
+        return writeDeduplicatedBytes(bytes, ext)
     }
 
-    private fun writeDeduplicated(bytes: ByteArray, ext: String): String? {
+    private fun writeDeduplicatedBytes(bytes: ByteArray, ext: String): String? {
         val hash = sha256Hex(bytes).take(28)
         val target = File(mediaDir, "$hash.$ext")
         if (target.exists() && target.length() > 0L) {
@@ -152,79 +212,138 @@ class NotificationMediaStore(private val context: Context) {
     fun cleanupOrphanFiles(referencedPaths: Set<String>) {
         val files = mediaDir.listFiles() ?: return
         for (file in files) {
-            if (file.isFile && file.absolutePath !in referencedPaths) {
+            if (file.isFile && !file.name.startsWith(".tmp_") && file.absolutePath !in referencedPaths) {
                 runCatching { file.delete() }
             }
         }
     }
 
-    private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray? {
-        val buffer = ByteArray(8192)
-        val out = ByteArrayOutputStream()
-        var total = 0
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            total += read
-            if (total > maxBytes) {
-                Log.w(TAG, "Notification media exceeded $maxBytes bytes limit; skipping")
-                return null
-            }
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
-    }
-
     companion object {
         private const val TAG = "NotifMediaStore"
         private const val MEDIA_DIR_NAME = "captured_media"
-        private const val MAX_MEDIA_BYTES = 12 * 1024 * 1024
+        private const val MAX_IMAGE_BYTES = 15L * 1024 * 1024
+        private const val MAX_VIDEO_BYTES = 35L * 1024 * 1024
+        private const val MAX_AUDIO_BYTES = 12L * 1024 * 1024
 
-        internal fun detectImageMimeType(bytes: ByteArray): String? {
-            if (bytes.size >= 3 &&
-                bytes[0] == 0xFF.toByte() &&
-                bytes[1] == 0xD8.toByte() &&
-                bytes[2] == 0xFF.toByte()
-            ) {
-                return "image/jpeg"
+        fun isSupportedMime(mimeType: String): Boolean {
+            val m = mimeType.lowercase()
+            return m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/")
+        }
+
+        fun isVideoPath(path: String?): Boolean {
+            if (path.isNullOrBlank()) return false
+            val ext = path.substringAfterLast('.', "").lowercase()
+            return ext in setOf("mp4", "3gp", "webm", "mkv", "mov")
+        }
+
+        fun isAudioPath(path: String?): Boolean {
+            if (path.isNullOrBlank()) return false
+            val ext = path.substringAfterLast('.', "").lowercase()
+            return ext in setOf("ogg", "opus", "mp3", "m4a", "aac", "wav")
+        }
+
+        fun mimeForFilePath(path: String): String {
+            return when (path.substringAfterLast('.', "").lowercase()) {
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "mp4" -> "video/mp4"
+                "3gp" -> "video/3gpp"
+                "webm" -> "video/webm"
+                "mkv" -> "video/x-matroska"
+                "ogg", "opus" -> "audio/ogg"
+                "mp3" -> "audio/mpeg"
+                "m4a" -> "audio/mp4"
+                "aac" -> "audio/aac"
+                "wav" -> "audio/wav"
+                else -> "image/jpeg"
             }
-            if (bytes.size >= 8 &&
-                bytes[0] == 0x89.toByte() &&
-                bytes[1] == 0x50.toByte() &&
-                bytes[2] == 0x4E.toByte() &&
-                bytes[3] == 0x47.toByte()
+        }
+
+        internal fun detectMediaMimeFromHeader(header: ByteArray, file: File? = null): String? {
+            if (header.size >= 3 &&
+                header[0] == 0xFF.toByte() &&
+                header[1] == 0xD8.toByte() &&
+                header[2] == 0xFF.toByte()
+            ) return "image/jpeg"
+
+            if (header.size >= 4 &&
+                header[0] == 0x89.toByte() &&
+                header[1] == 0x50.toByte() &&
+                header[2] == 0x4E.toByte() &&
+                header[3] == 0x47.toByte()
+            ) return "image/png"
+
+            if (header.size >= 12 &&
+                header[0] == 'R'.code.toByte() &&
+                header[1] == 'I'.code.toByte() &&
+                header[2] == 'F'.code.toByte() &&
+                header[3] == 'F'.code.toByte()
             ) {
-                return "image/png"
+                if (header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte()) return "image/webp"
+                if (header[8] == 'W'.code.toByte() && header[9] == 'A'.code.toByte()) return "audio/wav"
             }
-            if (bytes.size >= 12 &&
-                bytes[0] == 'R'.code.toByte() &&
-                bytes[1] == 'I'.code.toByte() &&
-                bytes[2] == 'F'.code.toByte() &&
-                bytes[3] == 'F'.code.toByte() &&
-                bytes[8] == 'W'.code.toByte() &&
-                bytes[9] == 'E'.code.toByte() &&
-                bytes[10] == 'B'.code.toByte() &&
-                bytes[11] == 'P'.code.toByte()
+
+            if (header.size >= 6 &&
+                header[0] == 'G'.code.toByte() &&
+                header[1] == 'I'.code.toByte() &&
+                header[2] == 'F'.code.toByte()
+            ) return "image/gif"
+
+            // MP4 / 3GP / M4A ftyp box
+            if (header.size >= 12 &&
+                header[4] == 'f'.code.toByte() &&
+                header[5] == 't'.code.toByte() &&
+                header[6] == 'y'.code.toByte() &&
+                header[7] == 'p'.code.toByte()
             ) {
-                return "image/webp"
+                val brand = String(header, 8, 4, Charsets.US_ASCII)
+                return when {
+                    brand.startsWith("M4A") -> "audio/mp4"
+                    brand.startsWith("3gp") -> "video/3gpp"
+                    else -> "video/mp4"
+                }
             }
-            if (bytes.size >= 6 &&
-                bytes[0] == 'G'.code.toByte() &&
-                bytes[1] == 'I'.code.toByte() &&
-                bytes[2] == 'F'.code.toByte()
-            ) {
-                return "image/gif"
+
+            // Ogg / Opus voice note
+            if (header.size >= 4 &&
+                header[0] == 'O'.code.toByte() &&
+                header[1] == 'g'.code.toByte() &&
+                header[2] == 'g'.code.toByte() &&
+                header[3] == 'S'.code.toByte()
+            ) return "audio/ogg"
+
+            // WebM / MKV EBML header
+            if (header.size >= 4 &&
+                header[0] == 0x1A.toByte() &&
+                header[1] == 0x45.toByte() &&
+                header[2] == 0xDF.toByte() &&
+                header[3] == 0xA3.toByte()
+            ) return "video/webm"
+
+            // Fallback BitmapFactory probe if file exists
+            if (file != null && file.exists()) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                opts.outMimeType?.takeIf { it.startsWith("image/") }?.let { return it }
             }
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-            return opts.outMimeType?.takeIf { it.startsWith("image/") }
+            return null
         }
 
         internal fun extensionForMime(mimeType: String): String {
-            return when (mimeType.lowercase()) {
+            return when (mimeType.lowercase().substringBefore(';').trim()) {
                 "image/png" -> "png"
                 "image/webp" -> "webp"
                 "image/gif" -> "gif"
+                "video/mp4" -> "mp4"
+                "video/3gpp" -> "3gp"
+                "video/webm" -> "webm"
+                "video/x-matroska" -> "mkv"
+                "audio/ogg", "audio/opus" -> "ogg"
+                "audio/mpeg" -> "mp3"
+                "audio/mp4", "audio/x-m4a" -> "m4a"
+                "audio/aac" -> "aac"
+                "audio/wav", "audio/x-wav" -> "wav"
                 else -> "jpg"
             }
         }

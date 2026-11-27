@@ -321,4 +321,84 @@ class NotificationExtractorTest {
         assertTrue(decoded.first().isViewOnce)
         assertTrue(decoded.first().isDeleted)
     }
+
+    @Test
+    fun handlesVideoAudioMediaPlaceholdersSkipsRedundantSummaryAndProtectsColonContacts() {
+        val videoMsg = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "vid|1",
+                packageName = "com.whatsapp",
+                title = "Proje Grubu",
+                bigTitle = null,
+                text = "",
+                bigText = null,
+                subText = null,
+                conversationTitle = "Proje Grubu",
+                isGroupConversation = true,
+                isGroupSummary = false,
+                postTime = 50_000L,
+                messagingMessages = listOf(
+                    RawMessageInput(
+                        sender = "Kerem",
+                        body = "",
+                        timestamp = 50_000L,
+                        mediaPath = "/tmp/clip.mp4",
+                        mediaMimeType = "video/mp4"
+                    ),
+                    RawMessageInput(
+                        sender = "Kerem",
+                        body = "",
+                        timestamp = 51_000L,
+                        mediaPath = "/tmp/voice.ogg",
+                        mediaMimeType = "audio/ogg"
+                    )
+                )
+            )
+        )
+        assertNotNull(videoMsg)
+        assertEquals(listOf("[Video]", "[Sesli Mesaj]"), videoMsg!!.messages.map { it.body })
+
+        // Mixed group summary must be ignored when individual chat notifications exist
+        val mixedSummary = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "0|com.whatsapp|0|null|101",
+                packageName = "com.whatsapp",
+                title = "WhatsApp",
+                bigTitle = null,
+                text = "3 sohbetten 5 mesaj",
+                bigText = null,
+                subText = null,
+                conversationTitle = null,
+                isGroupConversation = false,
+                isGroupSummary = true,
+                postTime = 55_000L,
+                textLines = listOf("Ahmet: Selam", "Proje Grubu · Kerem: Video"),
+                hasActiveGroupChildren = true
+            )
+        )
+        assertNull(mixedSummary)
+
+        // Contact name containing ':' in 1-on-1 chat should not falsely split into group
+        val colonContact = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "0|com.whatsapp|2|90555@s.whatsapp.net|101",
+                packageName = "com.whatsapp",
+                title = "Dr: Ahmet",
+                bigTitle = null,
+                text = "Yarın saat 10 uygun",
+                bigText = null,
+                subText = null,
+                conversationTitle = null,
+                isGroupConversation = false,
+                isGroupSummary = false,
+                postTime = 60_000L,
+                messagingMessages = listOf(
+                    RawMessageInput("Dr: Ahmet", "Yarın saat 10 uygun", 60_000L)
+                )
+            )
+        )
+        assertNotNull(colonContact)
+        assertFalse(colonContact!!.isGroupConversation)
+        assertEquals("Dr: Ahmet", colonContact.conversationTitle)
+    }
 }

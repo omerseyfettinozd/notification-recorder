@@ -15,6 +15,9 @@ import com.omer.bildirimkaydedici.data.repo.NotificationRepository
 import com.omer.bildirimkaydedici.domain.ExtractedMessage
 import com.omer.bildirimkaydedici.domain.ExtractedNotification
 import com.omer.bildirimkaydedici.domain.NotificationStyleType
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -232,6 +235,88 @@ class DatabaseInstrumentedTest {
         val allAfterFallback = repo.observeAllRecords().first()
         val deletedRecord = allAfterFallback.first { it.notificationKey == "0|com.whatsapp|new_group|2" }
         assertTrue(deletedRecord.recalledSummary?.contains("Saat 23:00'te oradayım") == true)
+        repo.clearAll()
+    }
+
+    @Test
+    fun concurrentMultiPersonAndMultiGroupWithVideoAndPhotoStayIsolated() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val repo = NotificationRepository(ctx)
+        val store = NotificationMediaStore(ctx)
+        repo.clearAll()
+
+        // Create tiny valid video & audio files via streaming Uri capture (FileProvider self-read test)
+        val srcVideo = File(ctx.cacheDir, "sample_test.mp4").apply {
+            writeBytes(byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte(), 0, 0, 0, 0))
+        }
+        val savedVideo = store.saveMediaFromUri(android.net.Uri.fromFile(srcVideo), "video/mp4")
+        assertNotNull(savedVideo)
+        assertTrue(savedVideo!!.filePath.endsWith(".mp4"))
+
+        val items = listOf(
+            ExtractedNotification(
+                notificationKey = "0|com.whatsapp|1|userA@s.whatsapp.net|101",
+                packageName = "com.whatsapp",
+                conversationTitle = "Emre",
+                senderName = "Emre",
+                title = "Emre",
+                summaryBody = "Selam fotoğraf yolladım",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = false,
+                isDeletedMarker = false,
+                messages = listOf(ExtractedMessage("Emre", "Selam fotoğraf yolladım", 300_000L)),
+                postTime = 300_000L
+            ),
+            ExtractedNotification(
+                notificationKey = "0|com.whatsapp|1|group1@g.us|101",
+                packageName = "com.whatsapp",
+                conversationTitle = "Ekip Grubu",
+                senderName = "Deniz",
+                title = "Ekip Grubu",
+                summaryBody = "Deniz: [Video]",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = true,
+                isDeletedMarker = false,
+                messages = listOf(
+                    ExtractedMessage("Deniz", "[Video]", 301_000L, mediaPath = savedVideo.filePath, mediaMimeType = "video/mp4")
+                ),
+                postTime = 301_000L,
+                mediaPaths = listOf(savedVideo.filePath)
+            ),
+            ExtractedNotification(
+                notificationKey = "0|com.whatsapp|1|group2@g.us|101",
+                packageName = "com.whatsapp",
+                conversationTitle = "Aile Grubu",
+                senderName = "Can",
+                title = "Aile Grubu",
+                summaryBody = "Can: Eve geldim",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = true,
+                isDeletedMarker = false,
+                messages = listOf(ExtractedMessage("Can", "Eve geldim", 302_000L)),
+                postTime = 302_000L
+            )
+        )
+
+        coroutineScope {
+            items.map { item ->
+                async { repo.saveExtractedNotification(item) }
+            }.awaitAll()
+        }
+
+        val conversations = repo.observeConversations().first()
+        assertEquals(3, conversations.size)
+        assertTrue(conversations.any { it.conversationTitle == "Emre" && !it.isGroup })
+        assertTrue(conversations.any { it.conversationTitle == "Ekip Grubu" && it.isGroup && it.mediaCount == 1 })
+        assertTrue(conversations.any { it.conversationTitle == "Aile Grubu" && it.isGroup })
+
+        srcVideo.delete()
         repo.clearAll()
     }
 }

@@ -54,7 +54,8 @@ data class RawNotificationPayload(
     val postTime: Long,
     val messagingMessages: List<RawMessageInput> = emptyList(),
     val textLines: List<String> = emptyList(),
-    val extraMediaPaths: List<String> = emptyList()
+    val extraMediaPaths: List<String> = emptyList(),
+    val hasActiveGroupChildren: Boolean = false
 )
 
 data class ExtractedNotification(
@@ -146,7 +147,8 @@ object NotificationExtractor {
 
     fun extractFromStatusBarNotification(
         sbn: StatusBarNotification,
-        mediaSnapshot: NotificationMediaStore.SbnMediaSnapshot? = null
+        mediaSnapshot: NotificationMediaStore.SbnMediaSnapshot? = null,
+        hasActiveGroupChildren: Boolean = false
     ): ExtractedNotification? {
         val notification = sbn.notification ?: return null
         val extras = notification.extras ?: return null
@@ -210,7 +212,8 @@ object NotificationExtractor {
             postTime = sbn.postTime,
             messagingMessages = messagingInputs,
             textLines = rawLines,
-            extraMediaPaths = mediaSnapshot?.notificationMediaPaths.orEmpty()
+            extraMediaPaths = mediaSnapshot?.notificationMediaPaths.orEmpty(),
+            hasActiveGroupChildren = hasActiveGroupChildren
         )
 
         return extractFromPayload(payload)
@@ -220,22 +223,53 @@ object NotificationExtractor {
         val pkg = payload.packageName?.trim().orEmpty()
         if (pkg.isEmpty()) return null
 
+        // When multiple chats/groups arrive simultaneously on WhatsApp/Telegram/Signal,
+        // the OS group summary combines lines from all of them into one mixed notification.
+        // Skip redundant summaries whenever per-chat child notifications exist so chats never mix.
+        if (payload.isGroupSummary && payload.hasActiveGroupChildren && payload.messagingMessages.isEmpty()) {
+            return null
+        }
+
         val primaryTitle = payload.bigTitle?.trim()?.takeIf { it.isNotEmpty() }
             ?: payload.title?.trim()?.takeIf { it.isNotEmpty() }
             ?: payload.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
             ?: return null
 
-        val parsedTitleParts = splitGroupAndSender(primaryTitle)
+        val hasGroupJidTag = payload.notificationTag?.contains("@g.us") == true
+        val messagingSenderNames = payload.messagingMessages
+            .mapNotNull { it.sender?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        val isExplicitSingleContactWithColon = !payload.isGroupConversation &&
+            !hasGroupJidTag &&
+            messagingSenderNames.isNotEmpty() &&
+            messagingSenderNames.all { it.equals(primaryTitle, ignoreCase = true) }
+
+        val parsedTitleParts = if (isExplicitSingleContactWithColon) null else splitGroupAndSender(primaryTitle)
         val rawConvTitle = payload.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
+        val parsedConvParts = if (!isExplicitSingleContactWithColon && rawConvTitle != null) {
+            splitGroupAndSender(rawConvTitle)
+        } else {
+            null
+        }
+        val convPartsMatchingSender = parsedConvParts?.takeIf { (_, second) ->
+            payload.isGroupConversation ||
+                hasGroupJidTag ||
+                messagingSenderNames.any { it.equals(second, ignoreCase = true) } ||
+                rawConvTitle?.contains(" @ ") == true
+        }
+
         val cleanConvTitle = when {
+            convPartsMatchingSender != null -> convPartsMatchingSender.first
             rawConvTitle != null -> stripTrailingMessageCount(rawConvTitle)
             parsedTitleParts != null -> parsedTitleParts.first
             else -> stripTrailingMessageCount(primaryTitle)
         }
-        val fallbackSender = parsedTitleParts?.second ?: cleanConvTitle
+        val fallbackSender = convPartsMatchingSender?.second
+            ?: parsedTitleParts?.second
+            ?: cleanConvTitle
         val detectedGroup = payload.isGroupConversation ||
             parsedTitleParts != null ||
-            (payload.notificationTag?.contains("@g.us") == true)
+            convPartsMatchingSender != null ||
+            hasGroupJidTag
 
         val payloadViewOnce = listOfNotNull(
             payload.text,
@@ -248,7 +282,11 @@ object NotificationExtractor {
         val extractedMessaging = payload.messagingMessages.mapNotNull { msg ->
             val rawBody = msg.body?.trim().orEmpty()
             val hasMedia = !msg.mediaPath.isNullOrBlank()
-            val body = if (rawBody.isEmpty() && hasMedia) "[Fotoğraf]" else rawBody
+            val body = if (rawBody.isEmpty() && hasMedia) {
+                mediaPlaceholderFor(msg.mediaPath, msg.mediaMimeType)
+            } else {
+                rawBody
+            }
             if (body.isEmpty() || (!hasMedia && isNoiseText(body))) return@mapNotNull null
             val sender = msg.sender?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackSender
             val msgViewOnce = payloadViewOnce || isViewOnceText(body)
@@ -346,7 +384,11 @@ object NotificationExtractor {
         // 3. BigTextStyle / BigPicture / Standard fallback
         val big = payload.bigText?.trim()?.takeIf { it.isNotEmpty() }
         val short = payload.text?.trim()?.takeIf { it.isNotEmpty() }
-        val chosenBody = big ?: short ?: if (allMediaPaths.isNotEmpty()) "[Fotoğraf]" else return null
+        val chosenBody = big ?: short ?: if (allMediaPaths.isNotEmpty()) {
+            mediaPlaceholderFor(allMediaPaths.first(), null)
+        } else {
+            return null
+        }
 
         if (allMediaPaths.isEmpty() && isNoiseText(chosenBody)) return null
         if (allMediaPaths.isEmpty() && payload.isGroupSummary && SUMMARY_COUNTER_REGEX.matches(chosenBody)) {
@@ -386,6 +428,15 @@ object NotificationExtractor {
             mediaPaths = allMediaPaths,
             isViewOnce = hasViewOnce
         )
+    }
+
+    internal fun mediaPlaceholderFor(path: String?, mimeType: String?): String {
+        val m = mimeType?.lowercase().orEmpty()
+        return when {
+            m.startsWith("video/") || NotificationMediaStore.isVideoPath(path) -> "[Video]"
+            m.startsWith("audio/") || NotificationMediaStore.isAudioPath(path) -> "[Sesli Mesaj]"
+            else -> "[Fotoğraf]"
+        }
     }
 
     internal fun stripTrailingMessageCount(title: String): String {

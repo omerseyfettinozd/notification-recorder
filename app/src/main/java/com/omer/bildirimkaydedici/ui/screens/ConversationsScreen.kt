@@ -196,7 +196,7 @@ private fun ConversationRowCard(
                     )
                     if (item.mediaCount > 0) {
                         Text(
-                            text = "${item.mediaCount} görsel",
+                            text = "${item.mediaCount} medya",
                             color = AccentPurple,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold

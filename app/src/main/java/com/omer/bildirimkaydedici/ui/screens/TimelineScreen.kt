@@ -436,7 +436,7 @@ private fun NotificationCard(
                         }
                         if (mediaPaths.isNotEmpty()) {
                             MiniBadge(
-                                text = "${mediaPaths.size} Görsel",
+                                text = "${mediaPaths.size} Medya",
                                 color = AccentCyan
                             )
                         }

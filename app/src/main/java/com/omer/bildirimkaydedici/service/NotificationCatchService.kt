@@ -1,5 +1,6 @@
 package com.omer.bildirimkaydedici.service
 
+import android.app.Notification
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -15,11 +16,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class NotificationCatchService : NotificationListenerService() {
 
     private val tag = "NotifCatchService"
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeMutex = Mutex()
     private lateinit var repository: NotificationRepository
     private lateinit var mediaStore: NotificationMediaStore
 
@@ -49,22 +53,40 @@ class NotificationCatchService : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         val statusBarNotif = sbn ?: return
         val pkg = statusBarNotif.packageName ?: return
-        val isDiagnostic = statusBarNotif.notification?.channelId == DIAGNOSTIC_CHANNEL_ID
+        val notif = statusBarNotif.notification ?: return
+        val isDiagnostic = notif.channelId == DIAGNOSTIC_CHANNEL_ID
+        val isSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+
+        // Check live sibling notifications synchronously before dispatching async IO
+        val hasActiveGroupChildren = if (isSummary) {
+            runCatching { activeNotifications }.getOrNull()?.any { sibling ->
+                sibling.packageName == pkg &&
+                    (sibling.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0 &&
+                    (statusBarNotif.groupKey == null || sibling.groupKey == statusBarNotif.groupKey)
+            } == true
+        } else {
+            false
+        }
 
         serviceScope.launch {
             if (!isDiagnostic && !repository.shouldRecordPackage(pkg)) {
                 return@launch
             }
+            // Grab media streams immediately while transient URI grants are fresh,
+            // then serialize DB writes so concurrent chats/groups never race.
             val mediaSnapshot = mediaStore.captureFromNotification(statusBarNotif)
             val extracted = NotificationExtractor.extractFromStatusBarNotification(
-                statusBarNotif,
-                mediaSnapshot
+                sbn = statusBarNotif,
+                mediaSnapshot = mediaSnapshot,
+                hasActiveGroupChildren = hasActiveGroupChildren
             ) ?: return@launch
 
-            repository.saveExtractedNotification(extracted)
+            writeMutex.withLock {
+                repository.saveExtractedNotification(extracted)
+            }
             Log.d(
                 tag,
-                "Saved [${extracted.styleType}] pkg=$pkg msgs=${extracted.messages.size} media=${extracted.mediaPaths.size} viewOnce=${extracted.isViewOnce} title=${extracted.title}"
+                "Saved [${extracted.styleType}] pkg=$pkg conv=${extracted.conversationTitle} msgs=${extracted.messages.size} media=${extracted.mediaPaths.size} viewOnce=${extracted.isViewOnce}"
             )
         }
     }
@@ -80,11 +102,13 @@ class NotificationCatchService : NotificationListenerService() {
         val removedTime = System.currentTimeMillis()
 
         serviceScope.launch {
-            repository.markNotificationRemoved(
-                notificationKey = key,
-                reason = reason,
-                removedTime = removedTime
-            )
+            writeMutex.withLock {
+                repository.markNotificationRemoved(
+                    notificationKey = key,
+                    reason = reason,
+                    removedTime = removedTime
+                )
+            }
         }
     }
 

@@ -30,7 +30,7 @@ enum class TimelineFilterChip(val label: String) {
     ALL("Tümü"),
     MULTI_MESSAGE("Çoklu Mesaj"),
     RECALLED("Silinen Mesajlar"),
-    WITH_MEDIA("Resimler")
+    WITH_MEDIA("Medya")
 }
 
 enum class AppListTab {
