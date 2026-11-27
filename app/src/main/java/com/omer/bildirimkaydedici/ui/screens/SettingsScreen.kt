@@ -127,15 +127,29 @@ fun SettingsScreen(viewModel: MainViewModel) {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Servis Bağlantısı", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                    val healSuffix = if (health.autoHealCount > 0) " · Otomatik onarım: ${health.autoHealCount}" else ""
                     Text(
-                        text = if (health.listenerServiceConnected) "Canlı bildirim dinleniyor" else "Sistem servisi henüz bağlamadı",
+                        text = when {
+                            health.listenerServiceConnected -> "Canlı bildirim dinleniyor (otomatik koruma aktif)$healSuffix"
+                            health.listenerReconnecting -> "Bağlantı otomatik yenileniyor..."
+                            health.listenerPermissionGranted -> "Bağlantı düştü; arka plan onarımı beklemede"
+                            else -> "Önce bildirim iznini aktif et"
+                        },
                         color = TextMuted,
                         fontSize = 12.sp
                     )
                 }
                 StatusPill(
-                    text = if (health.listenerServiceConnected) "Bağlı" else "Beklemede",
-                    color = if (health.listenerServiceConnected) AccentGreen else AccentAmber
+                    text = when {
+                        health.listenerServiceConnected -> "Bağlı"
+                        health.listenerReconnecting -> "Bağlanıyor..."
+                        else -> "Beklemede"
+                    },
+                    color = when {
+                        health.listenerServiceConnected -> AccentGreen
+                        health.listenerReconnecting -> AccentCyan
+                        else -> AccentAmber
+                    }
                 )
             }
 
@@ -195,6 +209,36 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text("Kapat", color = AccentAmber, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            val autoStartIntent = remember(context) { findOemAutoStartIntent(context) }
+            if (autoStartIntent != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Otomatik Başlatma İzni", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Cihazın arka planda servisi kesmesini engellemek için 'Elle yönet' aç",
+                            color = TextMuted,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { context.startActivity(autoStartIntent) }.onFailure {
+                                Toast.makeText(context, "Başlatma ayarları açılamadı", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.5f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("Ayarla", color = AccentCyan, fontSize = 12.sp)
                     }
                 }
             }
@@ -351,6 +395,27 @@ private fun SettingsCard(
             )
             content()
         }
+    }
+}
+
+private fun findOemAutoStartIntent(context: Context): Intent? {
+    val candidates = listOf(
+        Intent("hihonor.intent.action.HSM_STARTUPAPP_MANAGER"),
+        Intent("huawei.intent.action.HSM_BOOTAPP_MANAGER"),
+        Intent("miui.intent.action.OP_AUTO_START"),
+        Intent().setClassName(
+            "com.coloros.safecenter",
+            "com.coloros.safecenter.permission.startup.StartupAppListActivity"
+        ),
+        Intent().setClassName(
+            "com.iqoo.secure",
+            "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
+        )
+    )
+    val pm = context.packageManager
+    return candidates.firstOrNull { candidate ->
+        runCatching { pm.resolveActivity(candidate, PackageManager.MATCH_DEFAULT_ONLY) != null }
+            .getOrDefault(false)
     }
 }
 

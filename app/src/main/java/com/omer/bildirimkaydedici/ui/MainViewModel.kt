@@ -1,15 +1,11 @@
 package com.omer.bildirimkaydedici.ui
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.Context
 import android.os.PowerManager
-import android.provider.Settings
-import android.text.TextUtils
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.omer.bildirimkaydedici.data.db.AppRuleEntity
-import com.omer.bildirimkaydedici.data.db.ChatMessageEntity
 import com.omer.bildirimkaydedici.data.db.ConversationSummary
 import com.omer.bildirimkaydedici.data.db.NotificationRecordEntity
 import com.omer.bildirimkaydedici.data.prefs.MonitorPreferences
@@ -19,6 +15,7 @@ import com.omer.bildirimkaydedici.data.repo.InstalledAppsRepository
 import com.omer.bildirimkaydedici.data.repo.NotificationRepository
 import com.omer.bildirimkaydedici.domain.ExportFormatter
 import com.omer.bildirimkaydedici.domain.MonitorMode
+import com.omer.bildirimkaydedici.service.ListenerHealthController
 import com.omer.bildirimkaydedici.service.NotificationCatchService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,7 +40,9 @@ enum class AppListTab {
 data class SystemHealthState(
     val listenerPermissionGranted: Boolean = false,
     val listenerServiceConnected: Boolean = false,
-    val batteryOptimizationIgnored: Boolean = false
+    val listenerReconnecting: Boolean = false,
+    val batteryOptimizationIgnored: Boolean = false,
+    val autoHealCount: Int = 0
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -128,25 +127,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
-        refreshSystemHealth()
+        refreshSystemHealth(autoHeal = true)
         syncInstalledApps()
         viewModelScope.launch {
-            NotificationCatchService.isConnected.collect { connected ->
-                _healthState.value = _healthState.value.copy(listenerServiceConnected = connected)
+            combine(
+                NotificationCatchService.isConnected,
+                ListenerHealthController.isReconnecting,
+                ListenerHealthController.autoHealCount
+            ) { connected, reconnecting, heals ->
+                Triple(connected, reconnecting, heals)
+            }.collect { (connected, reconnecting, heals) ->
+                val ctx = getApplication<Application>()
+                _healthState.value = _healthState.value.copy(
+                    listenerPermissionGranted = ListenerHealthController.isListenerPermissionGranted(ctx),
+                    listenerServiceConnected = connected,
+                    listenerReconnecting = reconnecting,
+                    autoHealCount = heals
+                )
             }
         }
     }
 
-    fun refreshSystemHealth() {
+    fun refreshSystemHealth(autoHeal: Boolean = true) {
         val ctx = getApplication<Application>()
-        val granted = isNotificationServiceEnabled(ctx)
+        val granted = ListenerHealthController.isListenerPermissionGranted(ctx)
+        val connected = NotificationCatchService.isConnected.value
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batteryIgnored = pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false
+
         _healthState.value = SystemHealthState(
             listenerPermissionGranted = granted,
-            listenerServiceConnected = NotificationCatchService.isConnected.value,
-            batteryOptimizationIgnored = batteryIgnored
+            listenerServiceConnected = connected,
+            listenerReconnecting = ListenerHealthController.isReconnecting.value,
+            batteryOptimizationIgnored = batteryIgnored,
+            autoHealCount = ListenerHealthController.autoHealCount.value
         )
+
+        if (granted) {
+            ListenerHealthController.ensureWatchdogScheduled(ctx)
+            if (autoHeal && !connected) {
+                ListenerHealthController.triggerHealAsync(
+                    context = ctx,
+                    reason = "app_resume",
+                    manual = false
+                )
+            }
+        }
     }
 
     fun syncInstalledApps() {
@@ -266,23 +292,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rebindListenerService() {
-        NotificationCatchService.requestRebind(getApplication())
-        refreshSystemHealth()
-    }
-
-    private fun isNotificationServiceEnabled(context: Context): Boolean {
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        )
-        if (!TextUtils.isEmpty(flat)) {
-            for (name in flat.split(":")) {
-                val cn = ComponentName.unflattenFromString(name)
-                if (cn != null && TextUtils.equals(context.packageName, cn.packageName)) {
-                    return true
-                }
-            }
-        }
-        return false
+        NotificationCatchService.requestRebind(getApplication(), manual = true)
+        refreshSystemHealth(autoHeal = false)
     }
 }

@@ -1,6 +1,5 @@
 package com.omer.bildirimkaydedici.service
 
-import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -25,12 +24,14 @@ class NotificationCatchService : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         repository = NotificationRepository(applicationContext)
+        ListenerHealthController.ensureWatchdogScheduled(applicationContext)
         Log.d(tag, "Service created")
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         _isConnected.value = true
+        ListenerHealthController.onConnected(applicationContext)
         Log.d(tag, "Listener connected")
     }
 
@@ -38,6 +39,7 @@ class NotificationCatchService : NotificationListenerService() {
         super.onListenerDisconnected()
         _isConnected.value = false
         Log.d(tag, "Listener disconnected")
+        ListenerHealthController.onUnexpectedDisconnect(applicationContext, "onListenerDisconnected")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -80,8 +82,12 @@ class NotificationCatchService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        val wasConnected = _isConnected.value
         _isConnected.value = false
         serviceScope.cancel()
+        if (wasConnected || ListenerHealthController.isListenerPermissionGranted(applicationContext)) {
+            ListenerHealthController.onUnexpectedDisconnect(applicationContext, "onDestroy")
+        }
         super.onDestroy()
     }
 
@@ -91,11 +97,12 @@ class NotificationCatchService : NotificationListenerService() {
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
-        fun requestRebind(context: Context) {
-            runCatching {
-                val cn = ComponentName(context, NotificationCatchService::class.java)
-                NotificationListenerService.requestRebind(cn)
-            }
+        fun requestRebind(context: Context, manual: Boolean = false) {
+            ListenerHealthController.triggerHealAsync(
+                context = context,
+                reason = if (manual) "manual_rebind" else "requestRebind",
+                manual = manual
+            )
         }
     }
 }

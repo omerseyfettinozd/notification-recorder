@@ -135,11 +135,13 @@ fun TimelineScreen(viewModel: MainViewModel) {
                 text = when {
                     !health.listenerPermissionGranted -> "İzin Yok"
                     health.listenerServiceConnected -> "Dinliyor"
+                    health.listenerReconnecting -> "Bağlanıyor..."
                     else -> "Beklemede"
                 },
                 color = when {
                     !health.listenerPermissionGranted -> AccentRed
                     health.listenerServiceConnected -> AccentGreen
+                    health.listenerReconnecting -> AccentCyan
                     else -> AccentAmber
                 }
             )
@@ -147,10 +149,23 @@ fun TimelineScreen(viewModel: MainViewModel) {
 
         if (!health.listenerPermissionGranted) {
             Spacer(modifier = Modifier.height(10.dp))
-            PermissionBanner(
-                onGrantClick = {
+            StatusBanner(
+                accentColor = AccentRed,
+                title = "Bildirim Okuma İzni Kapalı",
+                subtitle = "Gelen bildirimleri yakalamak için sistem iznini aktif et.",
+                actionLabel = "İzin Ver",
+                onActionClick = {
                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
+            )
+        } else if (!health.listenerServiceConnected) {
+            Spacer(modifier = Modifier.height(10.dp))
+            StatusBanner(
+                accentColor = if (health.listenerReconnecting) AccentCyan else AccentAmber,
+                title = if (health.listenerReconnecting) "Servis Bağlantısı Kuruluyor..." else "Servis Bağlantısı Beklemede",
+                subtitle = "Güncelleme veya sistem kısıtlaması sonrası otomatik onarım çalışıyor.",
+                actionLabel = "Yeniden Bağla",
+                onActionClick = viewModel::rebindListenerService
             )
         }
 
@@ -309,11 +324,17 @@ fun TimelineScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun PermissionBanner(onGrantClick: () -> Unit) {
+private fun StatusBanner(
+    accentColor: Color,
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onActionClick: () -> Unit
+) {
     Surface(
-        color = AccentRed.copy(alpha = 0.12f),
+        color = accentColor.copy(alpha = 0.12f),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -321,27 +342,27 @@ private fun PermissionBanner(onGrantClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AccentAmber)
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = accentColor)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Bildirim Okuma İzni Kapalı",
+                    text = title,
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp
                 )
                 Text(
-                    text = "Gelen bildirimleri yakalamak için sistem iznini aktif et.",
+                    text = subtitle,
                     color = TextMuted,
                     fontSize = 11.5.sp
                 )
             }
             Button(
-                onClick = onGrantClick,
+                onClick = onActionClick,
                 colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
                 shape = RoundedCornerShape(9.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("İzin Ver", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
