@@ -1,6 +1,8 @@
 package com.omer.bildirimkaydedici
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -8,14 +10,22 @@ import com.omer.bildirimkaydedici.data.db.AppDatabase
 import com.omer.bildirimkaydedici.data.db.AppRuleEntity
 import com.omer.bildirimkaydedici.data.db.ChatMessageEntity
 import com.omer.bildirimkaydedici.data.db.NotificationRecordEntity
+import com.omer.bildirimkaydedici.data.media.NotificationMediaStore
+import com.omer.bildirimkaydedici.data.repo.NotificationRepository
+import com.omer.bildirimkaydedici.domain.ExtractedMessage
+import com.omer.bildirimkaydedici.domain.ExtractedNotification
+import com.omer.bildirimkaydedici.domain.NotificationStyleType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class DatabaseInstrumentedTest {
@@ -113,5 +123,115 @@ class DatabaseInstrumentedTest {
         )
         val selected = ruleDao.getSelectedPackagesOnce()
         assertEquals(listOf("com.whatsapp"), selected)
+    }
+
+    @Test
+    fun capturesAndDeduplicatesRealBitmapMediaAndCleansOrphans() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = NotificationMediaStore(ctx)
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.CYAN)
+        }
+        val path1 = store.saveBitmap(bmp)
+        val path2 = store.saveBitmap(bmp)
+        assertNotNull(path1)
+        assertEquals(path1, path2)
+        assertTrue(File(path1!!).exists())
+
+        store.cleanupOrphanFiles(emptySet())
+        assertFalse(File(path1).exists())
+    }
+
+    @Test
+    fun repositoryTracksExactDeletedContentAcrossBothActiveUpdateAndDismissedNotice() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val repo = NotificationRepository(ctx)
+        repo.clearAll()
+
+        // 1. Active notification updated with "Bu mesaj silindi" -> diff shows exact deleted content
+        val activeKey = "0|com.whatsapp|diff|1"
+        repo.saveExtractedNotification(
+            ExtractedNotification(
+                notificationKey = activeKey,
+                packageName = "com.whatsapp",
+                conversationTitle = "Selin",
+                senderName = "Selin",
+                title = "Selin",
+                summaryBody = "Selam, şifre 9876",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = false,
+                isDeletedMarker = false,
+                messages = listOf(ExtractedMessage("Selin", "Selam, şifre 9876", 100_000L)),
+                postTime = 100_000L
+            )
+        )
+        repo.saveExtractedNotification(
+            ExtractedNotification(
+                notificationKey = activeKey,
+                packageName = "com.whatsapp",
+                conversationTitle = "Selin",
+                senderName = "Selin",
+                title = "Selin",
+                summaryBody = "Bu mesaj silindi",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = false,
+                isDeletedMarker = true,
+                messages = listOf(ExtractedMessage("Selin", "Bu mesaj silindi", 105_000L, isDeleted = true)),
+                postTime = 105_000L
+            )
+        )
+
+        val recordsAfterActiveDiff = repo.observeAllRecords().first()
+        assertEquals(1, recordsAfterActiveDiff.size)
+        val rec = recordsAfterActiveDiff.first()
+        assertTrue(rec.isAppRecalled)
+        assertTrue(rec.recalledSummary?.contains("Selam, şifre 9876") == true)
+
+        // 2. Dismissed first, then fresh "Bu mesaj silindi" notification arrives
+        repo.markNotificationRemoved(activeKey, reason = 1, removedTime = 110_000L)
+        repo.saveExtractedNotification(
+            ExtractedNotification(
+                notificationKey = "0|com.whatsapp|new_group|1",
+                packageName = "com.whatsapp",
+                conversationTitle = "Gizli Grup",
+                senderName = "Burak",
+                title = "Gizli Grup",
+                summaryBody = "Burak: Saat 23:00'te oradayım",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = true,
+                isDeletedMarker = false,
+                messages = listOf(ExtractedMessage("Burak", "Saat 23:00'te oradayım", 200_000L)),
+                postTime = 200_000L
+            )
+        )
+        repo.markNotificationRemoved("0|com.whatsapp|new_group|1", reason = 1, removedTime = 205_000L)
+        repo.saveExtractedNotification(
+            ExtractedNotification(
+                notificationKey = "0|com.whatsapp|new_group|2",
+                packageName = "com.whatsapp",
+                conversationTitle = "Gizli Grup",
+                senderName = "Burak",
+                title = "Gizli Grup",
+                summaryBody = "Burak: Bu mesaj silindi",
+                subText = null,
+                bigText = null,
+                styleType = NotificationStyleType.MESSAGING,
+                isGroupConversation = true,
+                isDeletedMarker = true,
+                messages = listOf(ExtractedMessage("Burak", "Bu mesaj silindi", 210_000L, isDeleted = true)),
+                postTime = 210_000L
+            )
+        )
+
+        val allAfterFallback = repo.observeAllRecords().first()
+        val deletedRecord = allAfterFallback.first { it.notificationKey == "0|com.whatsapp|new_group|2" }
+        assertTrue(deletedRecord.recalledSummary?.contains("Saat 23:00'te oradayım") == true)
+        repo.clearAll()
     }
 }

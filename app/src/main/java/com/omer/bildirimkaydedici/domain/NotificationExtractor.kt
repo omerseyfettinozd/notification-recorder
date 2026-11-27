@@ -4,6 +4,7 @@ import android.app.Notification
 import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import com.omer.bildirimkaydedici.data.media.NotificationMediaStore
 
 enum class NotificationStyleType {
     MESSAGING,
@@ -16,11 +17,16 @@ data class ExtractedMessage(
     val sender: String,
     val body: String,
     val timestamp: Long,
-    val isHistoric: Boolean = false
+    val isHistoric: Boolean = false,
+    val mediaPath: String? = null,
+    val mediaMimeType: String? = null,
+    val isViewOnce: Boolean = false,
+    val isDeleted: Boolean = false
 ) {
     fun fingerprint(packageName: String, conversationTitle: String): String {
         val bucket = timestamp / 2_000L
-        return "$packageName|${conversationTitle.trim().lowercase()}|${sender.trim()}|${body.trim()}|$bucket"
+        val mediaTag = mediaPath?.substringAfterLast('/').orEmpty()
+        return "$packageName|${conversationTitle.trim().lowercase()}|${sender.trim()}|${body.trim()}|$mediaTag|$bucket"
     }
 }
 
@@ -28,7 +34,9 @@ data class RawMessageInput(
     val sender: String?,
     val body: String?,
     val timestamp: Long,
-    val isHistoric: Boolean = false
+    val isHistoric: Boolean = false,
+    val mediaPath: String? = null,
+    val mediaMimeType: String? = null
 )
 
 data class RawNotificationPayload(
@@ -45,7 +53,8 @@ data class RawNotificationPayload(
     val isGroupSummary: Boolean,
     val postTime: Long,
     val messagingMessages: List<RawMessageInput> = emptyList(),
-    val textLines: List<String> = emptyList()
+    val textLines: List<String> = emptyList(),
+    val extraMediaPaths: List<String> = emptyList()
 )
 
 data class ExtractedNotification(
@@ -61,11 +70,14 @@ data class ExtractedNotification(
     val isGroupConversation: Boolean,
     val isDeletedMarker: Boolean,
     val messages: List<ExtractedMessage>,
-    val postTime: Long
+    val postTime: Long,
+    val mediaPaths: List<String> = emptyList(),
+    val isViewOnce: Boolean = false
 ) {
     fun recordFingerprint(): String {
         val lastMsg = messages.lastOrNull()?.body.orEmpty()
-        return "$packageName|${conversationTitle.trim().lowercase()}|${summaryBody.trim()}|${messages.size}|$lastMsg"
+        val mediaKey = mediaPaths.joinToString(",") { it.substringAfterLast('/') }
+        return "$packageName|${conversationTitle.trim().lowercase()}|${summaryBody.trim()}|${messages.size}|$lastMsg|$mediaKey|$isViewOnce"
     }
 
     fun conversationKey(): String {
@@ -87,9 +99,39 @@ object NotificationExtractor {
     private val DELETED_MESSAGE_MARKERS = setOf(
         "bu mesaj silindi",
         "bu ileti silindi",
+        "mesaj silindi",
+        "bu mesaj geri çekildi",
         "this message was deleted",
         "you deleted this message",
-        "bu mesajı sildiniz"
+        "this message has been deleted",
+        "bu mesajı sildiniz",
+        "deleted message"
+    )
+
+    private val DELETED_MESSAGE_SUBSTRINGS = listOf(
+        "bu mesaj silindi",
+        "bu ileti silindi",
+        "this message was deleted",
+        "bir mesajın gönderimini geri aldı",
+        "gönderimini geri aldı",
+        "unsent a message",
+        "removed a message"
+    )
+
+    private val VIEW_ONCE_SUBSTRINGS = listOf(
+        "bir kez görüntülen",
+        "1 kez görüntülen",
+        "bir kez goruntulen",
+        "tek gönderimlik",
+        "tek seferlik",
+        "view once",
+        "disappearing photo",
+        "disappearing video",
+        "kaybolan mesaj",
+        "kaybolan fotoğraf",
+        "süreli fotoğraf",
+        "süreli video",
+        "vanish mode"
     )
 
     private val SUMMARY_COUNTER_REGEX = Regex(
@@ -102,7 +144,10 @@ object NotificationExtractor {
         option = RegexOption.IGNORE_CASE
     )
 
-    fun extractFromStatusBarNotification(sbn: StatusBarNotification): ExtractedNotification? {
+    fun extractFromStatusBarNotification(
+        sbn: StatusBarNotification,
+        mediaSnapshot: NotificationMediaStore.SbnMediaSnapshot? = null
+    ): ExtractedNotification? {
         val notification = sbn.notification ?: return null
         val extras = notification.extras ?: return null
 
@@ -126,23 +171,19 @@ object NotificationExtractor {
             extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
 
         val messagingInputs = if (compatMessaging != null) {
-            val historic = compatMessaging.historicMessages.map { msg ->
+            val combined = compatMessaging.historicMessages.map { it to true } +
+                compatMessaging.messages.map { it to false }
+            combined.mapIndexed { idx, (msg, historic) ->
+                val capturedMedia = mediaSnapshot?.messageMediaByIndex?.get(idx)
                 RawMessageInput(
                     sender = msg.person?.name?.toString(),
                     body = msg.text?.toString(),
                     timestamp = if (msg.timestamp > 0) msg.timestamp else sbn.postTime,
-                    isHistoric = true
+                    isHistoric = historic,
+                    mediaPath = capturedMedia?.filePath,
+                    mediaMimeType = capturedMedia?.mimeType
                 )
             }
-            val current = compatMessaging.messages.map { msg ->
-                RawMessageInput(
-                    sender = msg.person?.name?.toString(),
-                    body = msg.text?.toString(),
-                    timestamp = if (msg.timestamp > 0) msg.timestamp else sbn.postTime,
-                    isHistoric = false
-                )
-            }
-            historic + current
         } else {
             emptyList()
         }
@@ -168,7 +209,8 @@ object NotificationExtractor {
             isGroupSummary = isSummary,
             postTime = sbn.postTime,
             messagingMessages = messagingInputs,
-            textLines = rawLines
+            textLines = rawLines,
+            extraMediaPaths = mediaSnapshot?.notificationMediaPaths.orEmpty()
         )
 
         return extractFromPayload(payload)
@@ -195,26 +237,56 @@ object NotificationExtractor {
             parsedTitleParts != null ||
             (payload.notificationTag?.contains("@g.us") == true)
 
+        val payloadViewOnce = listOfNotNull(
+            payload.text,
+            payload.bigText,
+            payload.subText,
+            payload.title
+        ).any { isViewOnceText(it) }
+
         // 1. MessagingStyle (WhatsApp, Telegram, Signal, Google Messages, etc.)
         val extractedMessaging = payload.messagingMessages.mapNotNull { msg ->
-            val body = msg.body?.trim().orEmpty()
-            if (body.isEmpty() || isNoiseText(body)) return@mapNotNull null
+            val rawBody = msg.body?.trim().orEmpty()
+            val hasMedia = !msg.mediaPath.isNullOrBlank()
+            val body = if (rawBody.isEmpty() && hasMedia) "[Fotoğraf]" else rawBody
+            if (body.isEmpty() || (!hasMedia && isNoiseText(body))) return@mapNotNull null
             val sender = msg.sender?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackSender
+            val msgViewOnce = payloadViewOnce || isViewOnceText(body)
             ExtractedMessage(
                 sender = sender,
                 body = body,
                 timestamp = if (msg.timestamp > 0) msg.timestamp else payload.postTime,
-                isHistoric = msg.isHistoric
+                isHistoric = msg.isHistoric,
+                mediaPath = msg.mediaPath,
+                mediaMimeType = msg.mediaMimeType,
+                isViewOnce = msgViewOnce,
+                isDeleted = isDeletedText(body)
             )
         }
 
+        val allMediaPaths = (
+            payload.extraMediaPaths +
+                extractedMessaging.mapNotNull { it.mediaPath }
+            ).distinct()
+
         if (extractedMessaging.isNotEmpty()) {
-            val latest = extractedMessaging.last()
-            val hasDeleted = extractedMessaging.any { isDeletedText(it.body) }
-            val summary = if (extractedMessaging.size == 1) {
+            // If notification-level extra media exists without being bound to a message (e.g. BigPicture),
+            // attach it to the newest message so it renders inline cleanly too.
+            val enrichedMessages = if (allMediaPaths.isNotEmpty() && extractedMessaging.none { it.mediaPath != null }) {
+                val lastIdx = extractedMessaging.lastIndex
+                extractedMessaging.mapIndexed { idx, item ->
+                    if (idx == lastIdx) item.copy(mediaPath = allMediaPaths.first()) else item
+                }
+            } else {
+                extractedMessaging
+            }
+            val latest = enrichedMessages.last()
+            val hasDeleted = enrichedMessages.any { it.isDeleted || isDeletedText(it.body) }
+            val hasViewOnce = payloadViewOnce || enrichedMessages.any { it.isViewOnce }
+            val summary = if (enrichedMessages.size == 1) {
                 if (detectedGroup) "${latest.sender}: ${latest.body}" else latest.body
             } else {
-                extractedMessaging.joinToString("\n") { "${it.sender}: ${it.body}" }
+                enrichedMessages.joinToString("\n") { "${it.sender}: ${it.body}" }
             }
             return ExtractedNotification(
                 notificationKey = payload.notificationKey,
@@ -228,8 +300,10 @@ object NotificationExtractor {
                 styleType = NotificationStyleType.MESSAGING,
                 isGroupConversation = detectedGroup,
                 isDeletedMarker = hasDeleted,
-                messages = extractedMessaging,
-                postTime = payload.postTime
+                messages = enrichedMessages,
+                postTime = payload.postTime,
+                mediaPaths = allMediaPaths,
+                isViewOnce = hasViewOnce
             )
         }
 
@@ -240,9 +314,16 @@ object NotificationExtractor {
 
         if (cleanedLines.isNotEmpty()) {
             val lineMessages = cleanedLines.mapIndexed { idx, line ->
-                parseInboxLine(line, fallbackSender, payload.postTime + idx)
+                val parsed = parseInboxLine(line, fallbackSender, payload.postTime + idx)
+                val lineMedia = if (idx == cleanedLines.lastIndex) allMediaPaths.firstOrNull() else null
+                parsed.copy(
+                    mediaPath = lineMedia,
+                    isViewOnce = payloadViewOnce || isViewOnceText(parsed.body),
+                    isDeleted = isDeletedText(parsed.body)
+                )
             }
-            val hasDeleted = lineMessages.any { isDeletedText(it.body) }
+            val hasDeleted = lineMessages.any { it.isDeleted }
+            val hasViewOnce = payloadViewOnce || lineMessages.any { it.isViewOnce }
             return ExtractedNotification(
                 notificationKey = payload.notificationKey,
                 packageName = pkg,
@@ -256,25 +337,32 @@ object NotificationExtractor {
                 isGroupConversation = detectedGroup,
                 isDeletedMarker = hasDeleted,
                 messages = lineMessages,
-                postTime = payload.postTime
+                postTime = payload.postTime,
+                mediaPaths = allMediaPaths,
+                isViewOnce = hasViewOnce
             )
         }
 
-        // 3. BigTextStyle / Standard fallback
+        // 3. BigTextStyle / BigPicture / Standard fallback
         val big = payload.bigText?.trim()?.takeIf { it.isNotEmpty() }
         val short = payload.text?.trim()?.takeIf { it.isNotEmpty() }
-        val chosenBody = big ?: short ?: return null
+        val chosenBody = big ?: short ?: if (allMediaPaths.isNotEmpty()) "[Fotoğraf]" else return null
 
-        if (isNoiseText(chosenBody)) return null
-        if (payload.isGroupSummary && SUMMARY_COUNTER_REGEX.matches(chosenBody)) {
+        if (allMediaPaths.isEmpty() && isNoiseText(chosenBody)) return null
+        if (allMediaPaths.isEmpty() && payload.isGroupSummary && SUMMARY_COUNTER_REGEX.matches(chosenBody)) {
             return null
         }
 
+        val hasDeleted = isDeletedText(chosenBody)
+        val hasViewOnce = payloadViewOnce || isViewOnceText(chosenBody)
         val singleMsg = ExtractedMessage(
             sender = fallbackSender,
             body = chosenBody,
             timestamp = payload.postTime,
-            isHistoric = false
+            isHistoric = false,
+            mediaPath = allMediaPaths.firstOrNull(),
+            isViewOnce = hasViewOnce,
+            isDeleted = hasDeleted
         )
 
         return ExtractedNotification(
@@ -292,9 +380,11 @@ object NotificationExtractor {
             bigText = big,
             styleType = if (big != null) NotificationStyleType.BIG_TEXT else NotificationStyleType.STANDARD,
             isGroupConversation = detectedGroup,
-            isDeletedMarker = isDeletedText(chosenBody),
+            isDeletedMarker = hasDeleted,
             messages = listOf(singleMsg),
-            postTime = payload.postTime
+            postTime = payload.postTime,
+            mediaPaths = allMediaPaths,
+            isViewOnce = hasViewOnce
         )
     }
 
@@ -356,6 +446,15 @@ object NotificationExtractor {
     }
 
     internal fun isDeletedText(text: String): Boolean {
-        return text.trim().lowercase() in DELETED_MESSAGE_MARKERS
+        val normalized = text.trim()
+            .trimEnd('.', '!', '?')
+            .lowercase()
+        if (normalized in DELETED_MESSAGE_MARKERS) return true
+        return DELETED_MESSAGE_SUBSTRINGS.any { normalized.contains(it) }
+    }
+
+    internal fun isViewOnceText(text: String): Boolean {
+        val normalized = text.trim().lowercase()
+        return VIEW_ONCE_SUBSTRINGS.any { normalized.contains(it) }
     }
 }

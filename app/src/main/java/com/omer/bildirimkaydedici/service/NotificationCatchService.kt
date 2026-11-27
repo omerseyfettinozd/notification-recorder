@@ -4,6 +4,7 @@ import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.omer.bildirimkaydedici.data.media.NotificationMediaStore
 import com.omer.bildirimkaydedici.data.repo.NotificationRepository
 import com.omer.bildirimkaydedici.domain.NotificationExtractor
 import kotlinx.coroutines.CoroutineScope
@@ -20,10 +21,12 @@ class NotificationCatchService : NotificationListenerService() {
     private val tag = "NotifCatchService"
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var repository: NotificationRepository
+    private lateinit var mediaStore: NotificationMediaStore
 
     override fun onCreate() {
         super.onCreate()
         repository = NotificationRepository(applicationContext)
+        mediaStore = NotificationMediaStore(applicationContext)
         ListenerHealthController.ensureWatchdogScheduled(applicationContext)
         Log.d(tag, "Service created")
     }
@@ -46,18 +49,22 @@ class NotificationCatchService : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         val statusBarNotif = sbn ?: return
         val pkg = statusBarNotif.packageName ?: return
-
-        val extracted = NotificationExtractor.extractFromStatusBarNotification(statusBarNotif) ?: return
         val isDiagnostic = statusBarNotif.notification?.channelId == DIAGNOSTIC_CHANNEL_ID
 
         serviceScope.launch {
             if (!isDiagnostic && !repository.shouldRecordPackage(pkg)) {
                 return@launch
             }
+            val mediaSnapshot = mediaStore.captureFromNotification(statusBarNotif)
+            val extracted = NotificationExtractor.extractFromStatusBarNotification(
+                statusBarNotif,
+                mediaSnapshot
+            ) ?: return@launch
+
             repository.saveExtractedNotification(extracted)
             Log.d(
                 tag,
-                "Saved [${extracted.styleType}] pkg=$pkg msgs=${extracted.messages.size} title=${extracted.title}"
+                "Saved [${extracted.styleType}] pkg=$pkg msgs=${extracted.messages.size} media=${extracted.mediaPaths.size} viewOnce=${extracted.isViewOnce} title=${extracted.title}"
             )
         }
     }

@@ -7,11 +7,13 @@ import com.omer.bildirimkaydedici.data.db.AppRuleEntity
 import com.omer.bildirimkaydedici.data.db.ChatMessageEntity
 import com.omer.bildirimkaydedici.data.db.ConversationSummary
 import com.omer.bildirimkaydedici.data.db.NotificationRecordEntity
+import com.omer.bildirimkaydedici.data.media.NotificationMediaStore
 import com.omer.bildirimkaydedici.data.prefs.MonitorPreferences
 import com.omer.bildirimkaydedici.domain.AppFilterPolicy
 import com.omer.bildirimkaydedici.domain.ExtractedMessage
 import com.omer.bildirimkaydedici.domain.ExtractedNotification
 import com.omer.bildirimkaydedici.domain.MonitorMode
+import com.omer.bildirimkaydedici.domain.NotificationExtractor
 import com.omer.bildirimkaydedici.domain.RemovalReason
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -50,6 +52,7 @@ class NotificationRepository(private val context: Context) {
     suspend fun saveExtractedNotification(extracted: ExtractedNotification) {
         val appName = resolveAppName(extracted.packageName)
         val fingerprint = extracted.recordFingerprint()
+        val convKey = extracted.conversationKey()
         val activeMatch = recordDao.getActiveByKey(extracted.notificationKey)
             ?: if (extracted.isGroupConversation) {
                 recordDao.getActiveGroupByConversation(
@@ -62,12 +65,52 @@ class NotificationRepository(private val context: Context) {
 
         if (activeMatch != null) {
             val previousMsgs = deserializeMessages(activeMatch.messagesJson)
+            val missingOriginals = if (extracted.isDeletedMarker) {
+                findDeletedOriginalsFromActiveDiff(
+                    packageName = extracted.packageName,
+                    conversationTitle = extracted.conversationTitle,
+                    existing = previousMsgs,
+                    incoming = extracted.messages
+                )
+            } else {
+                emptyList()
+            }
+
+            val missingFingerprints = missingOriginals
+                .map { it.fingerprint(extracted.packageName, extracted.conversationTitle) }
+                .toSet()
+
+            val markedPrevious = previousMsgs.map { prev ->
+                val fp = prev.fingerprint(extracted.packageName, extracted.conversationTitle)
+                if (fp in missingFingerprints) prev.copy(isDeleted = true) else prev
+            }
+
+            for (fp in missingFingerprints) {
+                chatDao.markRecalledByFingerprint(fp)
+            }
+
+            val fallbackRecalledNote = if (extracted.isDeletedMarker && missingOriginals.isEmpty()) {
+                findAndMarkRecentChatDeletion(convKey, extracted)
+            } else {
+                null
+            }
+
+            val recalledNote = buildRecalledSummary(missingOriginals)
+                ?: fallbackRecalledNote
+                ?: activeMatch.recalledSummary
+
             val mergedMsgs = mergeMessages(
                 packageName = extracted.packageName,
                 conversationTitle = extracted.conversationTitle,
-                existing = previousMsgs,
+                existing = markedPrevious,
                 incoming = extracted.messages
             )
+            val mergedMediaPaths = (
+                deserializeMediaPaths(activeMatch.mediaPathsJson) +
+                    extracted.mediaPaths +
+                    mergedMsgs.mapNotNull { it.mediaPath }
+                ).distinct()
+
             val mergedSummary = if (mergedMsgs.size == 1) {
                 if (extracted.isGroupConversation) {
                     "${mergedMsgs.first().sender}: ${mergedMsgs.first().body}"
@@ -79,6 +122,7 @@ class NotificationRepository(private val context: Context) {
             }
             val latestMsg = mergedMsgs.lastOrNull()
             val recalledNow = activeMatch.isAppRecalled || extracted.isDeletedMarker
+            val viewOnceNow = activeMatch.isViewOnce || extracted.isViewOnce
             recordDao.update(
                 activeMatch.copy(
                     notificationKey = extracted.notificationKey,
@@ -94,16 +138,29 @@ class NotificationRepository(private val context: Context) {
                     messagesJson = serializeMessages(mergedMsgs),
                     isGroup = extracted.isGroupConversation || activeMatch.isGroup,
                     isAppRecalled = recalledNow,
-                    removedReason = if (recalledNow && activeMatch.removedReason == null) {
-                        "Mesaj silindi veya geri çekildi"
-                    } else {
-                        activeMatch.removedReason
+                    removedReason = when {
+                        recalledNote != null -> recalledNote
+                        recalledNow && activeMatch.removedReason == null -> "Mesaj silindi veya geri çekildi"
+                        else -> activeMatch.removedReason
                     },
                     postTime = maxOf(activeMatch.postTime, extracted.postTime),
-                    fingerprint = fingerprint
+                    fingerprint = fingerprint,
+                    mediaPathsJson = serializeMediaPaths(mergedMediaPaths),
+                    isViewOnce = viewOnceNow,
+                    recalledSummary = recalledNote
                 )
             )
         } else {
+            val fallbackRecalledNote = if (extracted.isDeletedMarker) {
+                findAndMarkRecentChatDeletion(convKey, extracted)
+            } else {
+                null
+            }
+            val allMedia = (
+                extracted.mediaPaths +
+                    extracted.messages.mapNotNull { it.mediaPath }
+                ).distinct()
+
             val latest = recordDao.getLatestForPackage(extracted.packageName)
             val isRecentDuplicate = latest != null &&
                 latest.fingerprint == fingerprint &&
@@ -126,15 +183,21 @@ class NotificationRepository(private val context: Context) {
                         messagesJson = serializeMessages(extracted.messages),
                         isGroup = extracted.isGroupConversation,
                         isAppRecalled = extracted.isDeletedMarker,
-                        removedReason = if (extracted.isDeletedMarker) "Mesaj silindi veya geri çekildi" else null,
+                        removedReason = when {
+                            fallbackRecalledNote != null -> fallbackRecalledNote
+                            extracted.isDeletedMarker -> "Mesaj silindi veya geri çekildi"
+                            else -> null
+                        },
                         postTime = extracted.postTime,
-                        fingerprint = fingerprint
+                        fingerprint = fingerprint,
+                        mediaPathsJson = serializeMediaPaths(allMedia),
+                        isViewOnce = extracted.isViewOnce,
+                        recalledSummary = fallbackRecalledNote
                     )
                 )
             }
         }
 
-        val convKey = extracted.conversationKey()
         val chatEntities = extracted.messages.map { msg ->
             ChatMessageEntity(
                 notificationKey = extracted.notificationKey,
@@ -147,8 +210,10 @@ class NotificationRepository(private val context: Context) {
                 messageTimestamp = msg.timestamp,
                 isGroup = extracted.isGroupConversation,
                 isHistoric = msg.isHistoric,
-                isRecalled = extracted.isDeletedMarker,
-                uniqueFingerprint = msg.fingerprint(extracted.packageName, extracted.conversationTitle)
+                isRecalled = msg.isDeleted || extracted.isDeletedMarker,
+                uniqueFingerprint = msg.fingerprint(extracted.packageName, extracted.conversationTitle),
+                mediaPath = msg.mediaPath,
+                isViewOnce = msg.isViewOnce || extracted.isViewOnce
             )
         }
         if (chatEntities.isNotEmpty()) {
@@ -156,6 +221,34 @@ class NotificationRepository(private val context: Context) {
         }
 
         applyRetentionCleanup()
+    }
+
+    private suspend fun findAndMarkRecentChatDeletion(
+        conversationKey: String,
+        extracted: ExtractedNotification
+    ): String? {
+        val deletedSenders = extracted.messages
+            .filter { it.isDeleted || NotificationExtractor.isDeletedText(it.body) }
+            .map { it.sender.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val recent = chatDao.getRecentNonRecalledForConversation(conversationKey)
+            .filter { !NotificationExtractor.isDeletedText(it.body) }
+        if (recent.isEmpty()) return null
+
+        val matched = recent.firstOrNull { candidate ->
+            candidate.senderName.trim() in deletedSenders
+        } ?: if (!extracted.isGroupConversation) recent.first() else null
+
+        matched ?: return null
+        chatDao.markRecalledById(matched.id)
+        val preview = if (!matched.mediaPath.isNullOrBlank() && matched.body == "[Fotoğraf]") {
+            "[Fotoğraf]"
+        } else {
+            "\"${matched.body}\""
+        }
+        return "Silinmeden önce (${matched.senderName}): $preview"
     }
 
     suspend fun markNotificationRemoved(notificationKey: String, reason: Int, removedTime: Long) {
@@ -170,15 +263,18 @@ class NotificationRepository(private val context: Context) {
 
     suspend fun deleteRecord(id: Long) {
         recordDao.deleteById(id)
+        cleanupUnusedMediaFiles()
     }
 
     suspend fun deleteConversation(conversationKey: String) {
         chatDao.deleteConversation(conversationKey)
+        cleanupUnusedMediaFiles()
     }
 
     suspend fun clearAll() {
         recordDao.deleteAll()
         chatDao.deleteAll()
+        NotificationMediaStore(context).cleanupOrphanFiles(emptySet())
     }
 
     suspend fun setAppSelected(packageName: String, appName: String, isSystemApp: Boolean, selected: Boolean) {
@@ -222,7 +318,19 @@ class NotificationRepository(private val context: Context) {
         val cutoff = System.currentTimeMillis() - days * 86_400_000L
         val deletedRecords = recordDao.deleteOlderThan(cutoff)
         chatDao.deleteOlderThan(cutoff)
+        if (deletedRecords > 0) {
+            cleanupUnusedMediaFiles()
+        }
         return deletedRecords
+    }
+
+    private suspend fun cleanupUnusedMediaFiles() {
+        val referenced = linkedSetOf<String>()
+        for (json in recordDao.getAllMediaPathsJson()) {
+            referenced.addAll(deserializeMediaPaths(json))
+        }
+        referenced.addAll(chatDao.getAllMediaPaths())
+        NotificationMediaStore(context).cleanupOrphanFiles(referenced)
     }
 
     fun resolveAppName(packageName: String): String {
@@ -246,6 +354,47 @@ class NotificationRepository(private val context: Context) {
     }
 
     companion object {
+        fun findDeletedOriginalsFromActiveDiff(
+            packageName: String,
+            conversationTitle: String,
+            existing: List<ExtractedMessage>,
+            incoming: List<ExtractedMessage>
+        ): List<ExtractedMessage> {
+            val survivingFps = incoming
+                .filterNot { it.isDeleted || NotificationExtractor.isDeletedText(it.body) }
+                .map { it.fingerprint(packageName, conversationTitle) }
+                .toSet()
+
+            val deletedSenders = incoming
+                .filter { it.isDeleted || NotificationExtractor.isDeletedText(it.body) }
+                .map { it.sender.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+            val missing = existing.filter { prev ->
+                !prev.isDeleted &&
+                    !NotificationExtractor.isDeletedText(prev.body) &&
+                    prev.fingerprint(packageName, conversationTitle) !in survivingFps
+            }
+            if (missing.isEmpty()) return emptyList()
+
+            val sameSender = missing.filter { it.sender.trim() in deletedSenders }
+            return sameSender.ifEmpty { missing }
+        }
+
+        fun buildRecalledSummary(originals: List<ExtractedMessage>): String? {
+            if (originals.isEmpty()) return null
+            val rendered = originals.joinToString(" | ") { msg ->
+                val content = if (!msg.mediaPath.isNullOrBlank() && msg.body == "[Fotoğraf]") {
+                    "[Fotoğraf]"
+                } else {
+                    "\"${msg.body}\""
+                }
+                "${msg.sender}: $content"
+            }
+            return "Silinen içerik: $rendered"
+        }
+
         fun mergeMessages(
             packageName: String,
             conversationTitle: String,
@@ -258,7 +407,17 @@ class NotificationRepository(private val context: Context) {
             }
             for (m in incoming) {
                 val fp = m.fingerprint(packageName, conversationTitle)
-                seen.putIfAbsent(fp, m)
+                val prev = seen[fp]
+                if (prev == null) {
+                    seen[fp] = m
+                } else {
+                    seen[fp] = prev.copy(
+                        mediaPath = prev.mediaPath ?: m.mediaPath,
+                        mediaMimeType = prev.mediaMimeType ?: m.mediaMimeType,
+                        isViewOnce = prev.isViewOnce || m.isViewOnce,
+                        isDeleted = prev.isDeleted || m.isDeleted
+                    )
+                }
             }
             return seen.values.sortedBy { it.timestamp }
         }
@@ -272,6 +431,10 @@ class NotificationRepository(private val context: Context) {
                         put("body", m.body)
                         put("timestamp", m.timestamp)
                         put("isHistoric", m.isHistoric)
+                        if (!m.mediaPath.isNullOrBlank()) put("mediaPath", m.mediaPath)
+                        if (!m.mediaMimeType.isNullOrBlank()) put("mediaMimeType", m.mediaMimeType)
+                        if (m.isViewOnce) put("isViewOnce", true)
+                        if (m.isDeleted) put("isDeleted", true)
                     }
                 )
             }
@@ -287,9 +450,33 @@ class NotificationRepository(private val context: Context) {
                         sender = obj.optString("sender", ""),
                         body = obj.optString("body", ""),
                         timestamp = obj.optLong("timestamp", 0L),
-                        isHistoric = obj.optBoolean("isHistoric", false)
+                        isHistoric = obj.optBoolean("isHistoric", false),
+                        mediaPath = obj.optString("mediaPath", "").takeIf { it.isNotBlank() },
+                        mediaMimeType = obj.optString("mediaMimeType", "").takeIf { it.isNotBlank() },
+                        isViewOnce = obj.optBoolean("isViewOnce", false),
+                        isDeleted = obj.optBoolean("isDeleted", false)
                     )
                 }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        fun serializeMediaPaths(paths: List<String>): String {
+            val arr = JSONArray()
+            paths.distinct().forEach { path ->
+                if (path.isNotBlank()) arr.put(path)
+            }
+            return arr.toString()
+        }
+
+        fun deserializeMediaPaths(json: String?): List<String> {
+            if (json.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(json)
+                (0 until arr.length())
+                    .mapNotNull { arr.optString(it, "").takeIf { p -> p.isNotBlank() } }
+                    .distinct()
             } catch (_: Exception) {
                 emptyList()
             }

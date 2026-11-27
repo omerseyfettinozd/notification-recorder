@@ -49,6 +49,9 @@ interface NotificationRecordDao {
     @Query("DELETE FROM notification_records WHERE postTime < :beforeMillis")
     suspend fun deleteOlderThan(beforeMillis: Long): Int
 
+    @Query("SELECT mediaPathsJson FROM notification_records")
+    suspend fun getAllMediaPathsJson(): List<String>
+
     @Query("DELETE FROM notification_records")
     suspend fun deleteAll()
 }
@@ -70,7 +73,8 @@ interface ChatMessageDao {
             (SELECT m2.body FROM chat_messages m2 WHERE m2.conversationKey = m.conversationKey ORDER BY m2.messageTimestamp DESC, m2.id DESC LIMIT 1) AS lastMessage,
             MAX(m.messageTimestamp) AS lastTimestamp,
             COUNT(*) AS messageCount,
-            SUM(CASE WHEN m.isRecalled = 1 THEN 1 ELSE 0 END) AS recalledCount
+            SUM(CASE WHEN m.isRecalled = 1 THEN 1 ELSE 0 END) AS recalledCount,
+            SUM(CASE WHEN m.mediaPath IS NOT NULL AND m.mediaPath != '' THEN 1 ELSE 0 END) AS mediaCount
         FROM chat_messages m
         GROUP BY m.conversationKey
         ORDER BY lastTimestamp DESC
@@ -81,8 +85,20 @@ interface ChatMessageDao {
     @Query("SELECT * FROM chat_messages WHERE conversationKey = :conversationKey ORDER BY messageTimestamp ASC, id ASC")
     fun observeMessagesForConversation(conversationKey: String): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT * FROM chat_messages WHERE conversationKey = :conversationKey AND isRecalled = 0 ORDER BY messageTimestamp DESC, id DESC LIMIT 20")
+    suspend fun getRecentNonRecalledForConversation(conversationKey: String): List<ChatMessageEntity>
+
+    @Query("UPDATE chat_messages SET isRecalled = 1 WHERE uniqueFingerprint = :fingerprint AND isRecalled = 0")
+    suspend fun markRecalledByFingerprint(fingerprint: String)
+
+    @Query("UPDATE chat_messages SET isRecalled = 1 WHERE id = :id")
+    suspend fun markRecalledById(id: Long)
+
     @Query("UPDATE chat_messages SET isRecalled = 1 WHERE notificationKey = :key AND isRecalled = 0")
     suspend fun markRecalledByKey(key: String)
+
+    @Query("SELECT mediaPath FROM chat_messages WHERE mediaPath IS NOT NULL AND mediaPath != ''")
+    suspend fun getAllMediaPaths(): List<String>
 
     @Query("DELETE FROM chat_messages WHERE conversationKey = :conversationKey")
     suspend fun deleteConversation(conversationKey: String)

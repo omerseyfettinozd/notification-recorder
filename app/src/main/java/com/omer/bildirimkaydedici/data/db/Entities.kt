@@ -33,7 +33,10 @@ data class NotificationRecordEntity(
     val isAppRecalled: Boolean = false,
     val removedReason: String? = null,
     val removedTime: Long? = null,
-    val fingerprint: String
+    val fingerprint: String,
+    val mediaPathsJson: String = "[]",
+    val isViewOnce: Boolean = false,
+    val recalledSummary: String? = null
 )
 
 @Entity(
@@ -59,7 +62,9 @@ data class ChatMessageEntity(
     val isGroup: Boolean,
     val isHistoric: Boolean,
     val isRecalled: Boolean = false,
-    val uniqueFingerprint: String
+    val uniqueFingerprint: String,
+    val mediaPath: String? = null,
+    val isViewOnce: Boolean = false
 )
 
 @Entity(tableName = "app_rules")
@@ -81,5 +86,6 @@ data class ConversationSummary(
     val lastMessage: String,
     val lastTimestamp: Long,
     val messageCount: Int,
-    val recalledCount: Int
+    val recalledCount: Int,
+    val mediaCount: Int = 0
 )

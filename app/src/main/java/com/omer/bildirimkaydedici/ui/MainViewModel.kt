@@ -29,7 +29,8 @@ import java.util.Calendar
 enum class TimelineFilterChip(val label: String) {
     ALL("Tümü"),
     MULTI_MESSAGE("Çoklu Mesaj"),
-    RECALLED("Silinen Mesajlar")
+    RECALLED("Silinen Mesajlar"),
+    WITH_MEDIA("Resimler")
 }
 
 enum class AppListTab {
@@ -93,7 +94,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (chip) {
                 TimelineFilterChip.ALL -> Unit
                 TimelineFilterChip.MULTI_MESSAGE -> if (rec.messageCount <= 1) return@filter false
-                TimelineFilterChip.RECALLED -> if (!rec.isAppRecalled) return@filter false
+                TimelineFilterChip.RECALLED -> if (!rec.isAppRecalled && rec.recalledSummary.isNullOrBlank()) return@filter false
+                TimelineFilterChip.WITH_MEDIA -> if (NotificationRepository.deserializeMediaPaths(rec.mediaPathsJson).isEmpty()) return@filter false
             }
             if (q.isEmpty()) return@filter true
             rec.appName.lowercase().contains(q) ||
@@ -101,7 +103,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rec.body.lowercase().contains(q) ||
                 rec.conversationTitle.lowercase().contains(q) ||
                 rec.packageName.lowercase().contains(q) ||
-                rec.messagesJson.lowercase().contains(q)
+                rec.messagesJson.lowercase().contains(q) ||
+                (rec.recalledSummary?.lowercase()?.contains(q) == true)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

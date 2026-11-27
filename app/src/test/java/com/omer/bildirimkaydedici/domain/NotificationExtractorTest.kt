@@ -217,4 +217,108 @@ class NotificationExtractorTest {
         assertTrue(msgFromAhmet.isGroupConversation)
         assertTrue(msgFromAyse.isGroupConversation)
     }
+
+    @Test
+    fun extractsMediaOnlyMessagingAndBigPicturePayloads() {
+        val mediaMessaging = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "media|msg|1",
+                packageName = "com.whatsapp",
+                title = "Mehmet",
+                bigTitle = null,
+                text = "",
+                bigText = null,
+                subText = null,
+                conversationTitle = "Mehmet",
+                isGroupConversation = false,
+                isGroupSummary = false,
+                postTime = 30_000L,
+                messagingMessages = listOf(
+                    RawMessageInput(
+                        sender = "Mehmet",
+                        body = "",
+                        timestamp = 30_000L,
+                        mediaPath = "/data/user/0/app/files/captured_media/photo1.jpg",
+                        mediaMimeType = "image/jpeg"
+                    )
+                )
+            )
+        )
+        assertNotNull(mediaMessaging)
+        requireNotNull(mediaMessaging)
+        assertEquals("[Fotoğraf]", mediaMessaging.messages.first().body)
+        assertEquals(listOf("/data/user/0/app/files/captured_media/photo1.jpg"), mediaMessaging.mediaPaths)
+
+        val bigPictureOnly = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "media|bigpic|1",
+                packageName = "com.instagram.android",
+                title = "Instagram",
+                bigTitle = null,
+                text = null,
+                bigText = null,
+                subText = null,
+                conversationTitle = null,
+                isGroupConversation = false,
+                isGroupSummary = false,
+                postTime = 31_000L,
+                extraMediaPaths = listOf("/data/user/0/app/files/captured_media/big1.png")
+            )
+        )
+        assertNotNull(bigPictureOnly)
+        assertEquals("[Fotoğraf]", bigPictureOnly?.summaryBody)
+        assertEquals(listOf("/data/user/0/app/files/captured_media/big1.png"), bigPictureOnly?.mediaPaths)
+    }
+
+    @Test
+    fun detectsViewOnceMarkersAndRecoversDeletedOriginalDiff() {
+        val viewOnce = NotificationExtractor.extractFromPayload(
+            RawNotificationPayload(
+                notificationKey = "vo|1",
+                packageName = "com.whatsapp",
+                title = "Zeynep",
+                bigTitle = null,
+                text = "Bir kez görüntülenebilir fotoğraf",
+                bigText = null,
+                subText = null,
+                conversationTitle = "Zeynep",
+                isGroupConversation = false,
+                isGroupSummary = false,
+                postTime = 40_000L
+            )
+        )
+        assertNotNull(viewOnce)
+        assertTrue(viewOnce!!.isViewOnce)
+
+        val m1 = ExtractedMessage("Ahmet", "Nasılsın?", 10_000L)
+        val m2 = ExtractedMessage("Ahmet", "Bunu gizlice yazıp sileceğim", 15_000L)
+        val deletedNotice = ExtractedMessage("Ahmet", "Bu mesaj silindi", 20_000L, isDeleted = true)
+
+        val missing = NotificationRepository.findDeletedOriginalsFromActiveDiff(
+            packageName = "com.whatsapp",
+            conversationTitle = "Ahmet",
+            existing = listOf(m1, m2),
+            incoming = listOf(m1, deletedNotice)
+        )
+        assertEquals(1, missing.size)
+        assertEquals("Bunu gizlice yazıp sileceğim", missing.first().body)
+
+        val summary = NotificationRepository.buildRecalledSummary(missing)
+        assertEquals("Silinen içerik: Ahmet: \"Bunu gizlice yazıp sileceğim\"", summary)
+
+        // JSON roundtrip preserves media, view-once, and deleted flags
+        val enriched = m2.copy(
+            mediaPath = "/tmp/test.jpg",
+            mediaMimeType = "image/jpeg",
+            isViewOnce = true,
+            isDeleted = true
+        )
+        val decoded = NotificationRepository.deserializeMessages(
+            NotificationRepository.serializeMessages(listOf(enriched))
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("/tmp/test.jpg", decoded.first().mediaPath)
+        assertTrue(decoded.first().isViewOnce)
+        assertTrue(decoded.first().isDeleted)
+    }
 }

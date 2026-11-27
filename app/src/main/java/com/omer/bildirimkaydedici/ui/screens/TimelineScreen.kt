@@ -69,7 +69,9 @@ import com.omer.bildirimkaydedici.domain.MonitorMode
 import com.omer.bildirimkaydedici.ui.MainViewModel
 import com.omer.bildirimkaydedici.ui.TimelineFilterChip
 import com.omer.bildirimkaydedici.ui.components.AppPackageIcon
+import com.omer.bildirimkaydedici.ui.components.CapturedMediaStrip
 import com.omer.bildirimkaydedici.ui.components.EmptyStateView
+import com.omer.bildirimkaydedici.ui.components.FullScreenMediaDialog
 import com.omer.bildirimkaydedici.ui.components.StatusPill
 import com.omer.bildirimkaydedici.ui.components.copyToClipboard
 import com.omer.bildirimkaydedici.ui.components.formatTimestamp
@@ -99,6 +101,7 @@ fun TimelineScreen(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var inspectingRecord by remember { mutableStateOf<NotificationRecordEntity?>(null) }
+    var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
     val distinctApps = remember(allRecords) {
         allRecords
@@ -274,7 +277,8 @@ fun TimelineScreen(viewModel: MainViewModel) {
                 items(filteredRecords, key = { it.id }) { record ->
                     NotificationCard(
                         record = record,
-                        onClick = { inspectingRecord = record }
+                        onClick = { inspectingRecord = record },
+                        onImageClick = { path -> fullScreenImagePath = path }
                     )
                 }
             }
@@ -317,9 +321,17 @@ fun TimelineScreen(viewModel: MainViewModel) {
                     viewModel.deleteRecord(record.id)
                     inspectingRecord = null
                 },
+                onImageClick = { path -> fullScreenImagePath = path },
                 onClose = { inspectingRecord = null }
             )
         }
+    }
+
+    fullScreenImagePath?.let { imgPath ->
+        FullScreenMediaDialog(
+            path = imgPath,
+            onDismiss = { fullScreenImagePath = null }
+        )
     }
 }
 
@@ -371,14 +383,22 @@ private fun StatusBanner(
 @Composable
 private fun NotificationCard(
     record: NotificationRecordEntity,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onImageClick: (String) -> Unit
 ) {
+    val mediaPaths = remember(record.mediaPathsJson) {
+        NotificationRepository.deserializeMediaPaths(record.mediaPathsJson)
+    }
     Surface(
         color = BgSurface,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(
             1.dp,
-            if (record.isAppRecalled) AccentRed.copy(alpha = 0.45f) else StrokeSubtle
+            if (record.isAppRecalled || !record.recalledSummary.isNullOrBlank()) {
+                AccentRed.copy(alpha = 0.45f)
+            } else {
+                StrokeSubtle
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -414,7 +434,16 @@ private fun NotificationCard(
                                 color = AccentPurple
                             )
                         }
-                        if (record.isAppRecalled) {
+                        if (mediaPaths.isNotEmpty()) {
+                            MiniBadge(
+                                text = "${mediaPaths.size} Görsel",
+                                color = AccentCyan
+                            )
+                        }
+                        if (record.isViewOnce) {
+                            MiniBadge(text = "Tek Gönderimlik", color = AccentAmber)
+                        }
+                        if (record.isAppRecalled || !record.recalledSummary.isNullOrBlank()) {
                             MiniBadge(text = "Geri Çekildi", color = AccentRed)
                         }
                     }
@@ -447,6 +476,27 @@ private fun NotificationCard(
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis
             )
+
+            if (!record.recalledSummary.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = record.recalledSummary,
+                    color = AccentRed,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (mediaPaths.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                CapturedMediaStrip(
+                    paths = mediaPaths,
+                    thumbHeight = 88.dp,
+                    onImageClick = onImageClick
+                )
+            }
         }
     }
 }
@@ -459,10 +509,14 @@ private fun NotificationDetailSheet(
     onShareJson: () -> Unit,
     onExcludeApp: () -> Unit,
     onDelete: () -> Unit,
+    onImageClick: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val messages: List<ExtractedMessage> = remember(record.messagesJson) {
         NotificationRepository.deserializeMessages(record.messagesJson)
+    }
+    val recordMediaPaths = remember(record.mediaPathsJson) {
+        NotificationRepository.deserializeMediaPaths(record.mediaPathsJson)
     }
 
     Column(
@@ -500,7 +554,7 @@ private fun NotificationDetailSheet(
             }
         }
 
-        if (record.isAppRecalled) {
+        if (record.isAppRecalled || !record.recalledSummary.isNullOrBlank()) {
             Surface(
                 color = AccentRed.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(10.dp),
@@ -518,16 +572,55 @@ private fun NotificationDetailSheet(
                         tint = AccentRed,
                         modifier = Modifier.size(18.dp)
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = record.removedReason ?: "Mesaj silindi veya geri çekildi",
+                            text = record.recalledSummary ?: record.removedReason ?: "Mesaj silindi veya geri çekildi",
                             color = TextPrimary,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                        if (!record.recalledSummary.isNullOrBlank() && !record.removedReason.isNullOrBlank() && record.removedReason != record.recalledSummary) {
+                            Text(
+                                text = record.removedReason,
+                                color = TextMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        if (record.isViewOnce) {
+            Surface(
+                color = AccentAmber.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (recordMediaPaths.isEmpty()) {
+                        "Tek gönderimlik bildirim: Kaynak uygulama medya pikselini bildirime eklemediyse yalnızca metin/etiket kaydedilebilir."
+                    } else {
+                        "Tek gönderimlik içerik kalıcı olarak yakalandı."
+                    },
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+
+        val orphanRecordMedia = remember(recordMediaPaths, messages) {
+            val boundPaths = messages.mapNotNull { it.mediaPath }.toSet()
+            recordMediaPaths.filter { it !in boundPaths }
+        }
+        if (orphanRecordMedia.isNotEmpty()) {
+            CapturedMediaStrip(
+                paths = orphanRecordMedia,
+                thumbHeight = 120.dp,
+                onImageClick = onImageClick
+            )
         }
 
         HorizontalDivider(color = StrokeSubtle)
@@ -559,7 +652,10 @@ private fun NotificationDetailSheet(
                     Surface(
                         color = BgInput,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, StrokeSubtle),
+                        border = BorderStroke(
+                            1.dp,
+                            if (msg.isDeleted) AccentRed.copy(alpha = 0.55f) else StrokeSubtle
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(11.dp)) {
@@ -568,12 +664,23 @@ private fun NotificationDetailSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = msg.sender,
-                                    color = AccentCyan,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = msg.sender,
+                                        color = AccentCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (msg.isDeleted) {
+                                        MiniBadge(text = "Silindi", color = AccentRed)
+                                    }
+                                    if (msg.isViewOnce) {
+                                        MiniBadge(text = "Tek Gönderimlik", color = AccentAmber)
+                                    }
+                                }
                                 Text(
                                     text = formatTimestamp(msg.timestamp),
                                     color = TextMuted,
@@ -587,6 +694,15 @@ private fun NotificationDetailSheet(
                                 fontSize = 14.sp,
                                 lineHeight = 19.sp
                             )
+                            val mediaPath = msg.mediaPath
+                            if (!mediaPath.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                CapturedMediaStrip(
+                                    paths = listOf(mediaPath),
+                                    thumbHeight = 120.dp,
+                                    onImageClick = onImageClick
+                                )
+                            }
                         }
                     }
                 }

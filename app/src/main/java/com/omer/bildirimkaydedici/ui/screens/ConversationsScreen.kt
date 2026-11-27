@@ -45,10 +45,13 @@ import com.omer.bildirimkaydedici.data.db.ChatMessageEntity
 import com.omer.bildirimkaydedici.data.db.ConversationSummary
 import com.omer.bildirimkaydedici.ui.MainViewModel
 import com.omer.bildirimkaydedici.ui.components.AppPackageIcon
+import com.omer.bildirimkaydedici.ui.components.CapturedMediaStrip
 import com.omer.bildirimkaydedici.ui.components.ConfirmActionDialog
 import com.omer.bildirimkaydedici.ui.components.EmptyStateView
+import com.omer.bildirimkaydedici.ui.components.FullScreenMediaDialog
 import com.omer.bildirimkaydedici.ui.components.copyToClipboard
 import com.omer.bildirimkaydedici.ui.components.formatTimestamp
+import com.omer.bildirimkaydedici.ui.theme.AccentAmber
 import com.omer.bildirimkaydedici.ui.theme.AccentBlue
 import com.omer.bildirimkaydedici.ui.theme.AccentCyan
 import com.omer.bildirimkaydedici.ui.theme.AccentPurple
@@ -191,6 +194,14 @@ private fun ConversationRowCard(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     )
+                    if (item.mediaCount > 0) {
+                        Text(
+                            text = "${item.mediaCount} görsel",
+                            color = AccentPurple,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     if (item.recalledCount > 0) {
                         Text(
                             text = "${item.recalledCount} geri çekildi",
@@ -217,6 +228,7 @@ private fun ConversationDetailView(
     }
     val messages by messagesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var confirmDelete by remember { mutableStateOf(false) }
+    var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -285,10 +297,18 @@ private fun ConversationDetailView(
                     message = msg,
                     onLongCopy = {
                         copyToClipboard(context, msg.senderName, "${msg.senderName}: ${msg.body}")
-                    }
+                    },
+                    onImageClick = { path -> fullScreenImagePath = path }
                 )
             }
         }
+    }
+
+    fullScreenImagePath?.let { path ->
+        FullScreenMediaDialog(
+            path = path,
+            onDismiss = { fullScreenImagePath = null }
+        )
     }
 
     if (confirmDelete) {
@@ -309,7 +329,8 @@ private fun ConversationDetailView(
 @Composable
 private fun ChatBubbleCard(
     message: ChatMessageEntity,
-    onLongCopy: () -> Unit
+    onLongCopy: () -> Unit,
+    onImageClick: (String) -> Unit
 ) {
     Surface(
         color = BgInput,
@@ -338,9 +359,17 @@ private fun ChatBubbleCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (message.isViewOnce) {
+                        Text(
+                            text = "Tek Gönderimlik",
+                            color = AccentAmber,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     if (message.isRecalled) {
                         Text(
-                            text = "Geri Çekildi",
+                            text = "Silindi",
                             color = AccentRed,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold
@@ -360,6 +389,15 @@ private fun ChatBubbleCard(
                 fontSize = 14.sp,
                 lineHeight = 20.sp
             )
+            val mediaPath = message.mediaPath
+            if (!mediaPath.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                CapturedMediaStrip(
+                    paths = listOf(mediaPath),
+                    thumbHeight = 120.dp,
+                    onImageClick = onImageClick
+                )
+            }
         }
     }
 }
