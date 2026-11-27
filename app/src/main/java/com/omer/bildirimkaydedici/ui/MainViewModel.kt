@@ -32,7 +32,12 @@ import java.util.Calendar
 enum class TimelineFilterChip(val label: String) {
     ALL("Tümü"),
     MULTI_MESSAGE("Çoklu Mesaj"),
-    RECALLED("Silinen / Geri Çekilen")
+    RECALLED("Silinen Mesajlar")
+}
+
+enum class AppListTab {
+    SELECTED_ONLY,
+    ALL_APPS
 }
 
 data class SystemHealthState(
@@ -68,6 +73,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _appSearchQuery = MutableStateFlow("")
     val appSearchQuery: StateFlow<String> = _appSearchQuery.asStateFlow()
 
+    private val _appListTab = MutableStateFlow(AppListTab.SELECTED_ONLY)
+    val appListTab: StateFlow<AppListTab> = _appListTab.asStateFlow()
+
     private val _healthState = MutableStateFlow(SystemHealthState())
     val healthState: StateFlow<SystemHealthState> = _healthState.asStateFlow()
 
@@ -86,7 +94,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (chip) {
                 TimelineFilterChip.ALL -> Unit
                 TimelineFilterChip.MULTI_MESSAGE -> if (rec.messageCount <= 1) return@filter false
-                TimelineFilterChip.RECALLED -> if (!rec.isAppRecalled && !rec.isRemoved) return@filter false
+                TimelineFilterChip.RECALLED -> if (!rec.isAppRecalled) return@filter false
             }
             if (q.isEmpty()) return@filter true
             rec.appName.lowercase().contains(q) ||
@@ -101,14 +109,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val filteredAppRules: StateFlow<List<AppRuleEntity>> = combine(
         appRules,
         _appSearchQuery,
+        _appListTab,
         settings
-    ) { rules, query, currentSettings ->
+    ) { rules, query, tab, currentSettings ->
         val q = query.trim().lowercase()
         rules.filter { rule ->
-            if (!currentSettings.showSystemApps && rule.isSystemApp) return@filter false
+            if (tab == AppListTab.SELECTED_ONLY) {
+                if (!rule.isSelected) return@filter false
+            } else {
+                if (!currentSettings.showSystemApps && rule.isSystemApp) return@filter false
+            }
             if (q.isEmpty()) return@filter true
             rule.appName.lowercase().contains(q) || rule.packageName.lowercase().contains(q)
-        }
+        }.sortedWith(
+            compareByDescending<AppRuleEntity> { it.isSelected }
+                .thenBy { it.appName.lowercase() }
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
@@ -161,8 +177,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _appSearchQuery.value = query
     }
 
+    fun setAppListTab(tab: AppListTab) {
+        _appListTab.value = tab
+    }
+
     fun setMonitorMode(mode: MonitorMode) {
         prefs.setMonitorMode(mode)
+        if (mode != MonitorMode.ALL) {
+            val hasSelected = appRules.value.any { it.isSelected }
+            _appListTab.value = if (hasSelected) AppListTab.SELECTED_ONLY else AppListTab.ALL_APPS
+        }
     }
 
     fun setShowSystemApps(show: Boolean) {
@@ -196,6 +220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectPopularMessagingApps() {
         viewModelScope.launch {
             repository.selectPopularMessagingApps()
+            _appListTab.value = AppListTab.SELECTED_ONLY
         }
     }
 

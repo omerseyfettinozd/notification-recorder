@@ -20,7 +20,7 @@ data class ExtractedMessage(
 ) {
     fun fingerprint(packageName: String, conversationTitle: String): String {
         val bucket = timestamp / 2_000L
-        return "$packageName|${conversationTitle.trim()}|${sender.trim()}|${body.trim()}|$bucket"
+        return "$packageName|${conversationTitle.trim().lowercase()}|${sender.trim()}|${body.trim()}|$bucket"
     }
 }
 
@@ -51,7 +51,6 @@ data class RawNotificationPayload(
 data class ExtractedNotification(
     val notificationKey: String,
     val packageName: String,
-    val conversationId: String?,
     val conversationTitle: String,
     val senderName: String,
     val title: String,
@@ -60,19 +59,16 @@ data class ExtractedNotification(
     val bigText: String?,
     val styleType: NotificationStyleType,
     val isGroupConversation: Boolean,
+    val isDeletedMarker: Boolean,
     val messages: List<ExtractedMessage>,
     val postTime: Long
 ) {
     fun recordFingerprint(): String {
         val lastMsg = messages.lastOrNull()?.body.orEmpty()
-        return "$packageName|${title.trim()}|${summaryBody.trim()}|${messages.size}|$lastMsg"
+        return "$packageName|${conversationTitle.trim().lowercase()}|${summaryBody.trim()}|${messages.size}|$lastMsg"
     }
 
     fun conversationKey(): String {
-        val stableId = conversationId?.takeIf { it.isNotBlank() }
-        if (stableId != null) {
-            return "$packageName::id::$stableId"
-        }
         val conv = conversationTitle.ifBlank { title }
         return "$packageName::${conv.trim().lowercase()}"
     }
@@ -86,6 +82,14 @@ object NotificationExtractor {
         "whatsapp web şu anda etkin",
         "backup in progress",
         "yedekleme devam ediyor"
+    )
+
+    private val DELETED_MESSAGE_MARKERS = setOf(
+        "bu mesaj silindi",
+        "bu ileti silindi",
+        "this message was deleted",
+        "you deleted this message",
+        "bu mesajı sildiniz"
     )
 
     private val SUMMARY_COUNTER_REGEX = Regex(
@@ -119,7 +123,7 @@ object NotificationExtractor {
             }
 
         val isGroup = compatMessaging?.isGroupConversation == true ||
-            (extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false))
+            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
 
         val messagingInputs = if (compatMessaging != null) {
             val historic = compatMessaging.historicMessages.map { msg ->
@@ -187,9 +191,6 @@ object NotificationExtractor {
             else -> stripTrailingMessageCount(primaryTitle)
         }
         val fallbackSender = parsedTitleParts?.second ?: cleanConvTitle
-        val stableTagId = payload.notificationTag
-            ?.trim()
-            ?.takeIf { it.contains('@') || it.length >= 6 }
         val detectedGroup = payload.isGroupConversation ||
             parsedTitleParts != null ||
             (payload.notificationTag?.contains("@g.us") == true)
@@ -209,6 +210,7 @@ object NotificationExtractor {
 
         if (extractedMessaging.isNotEmpty()) {
             val latest = extractedMessaging.last()
+            val hasDeleted = extractedMessaging.any { isDeletedText(it.body) }
             val summary = if (extractedMessaging.size == 1) {
                 if (detectedGroup) "${latest.sender}: ${latest.body}" else latest.body
             } else {
@@ -217,15 +219,15 @@ object NotificationExtractor {
             return ExtractedNotification(
                 notificationKey = payload.notificationKey,
                 packageName = pkg,
-                conversationId = stableTagId,
                 conversationTitle = cleanConvTitle,
                 senderName = latest.sender,
-                title = primaryTitle,
+                title = if (detectedGroup) cleanConvTitle else primaryTitle,
                 summaryBody = summary,
                 subText = payload.subText?.trim()?.takeIf { it.isNotEmpty() },
                 bigText = payload.bigText?.trim()?.takeIf { it.isNotEmpty() },
                 styleType = NotificationStyleType.MESSAGING,
                 isGroupConversation = detectedGroup,
+                isDeletedMarker = hasDeleted,
                 messages = extractedMessaging,
                 postTime = payload.postTime
             )
@@ -240,18 +242,19 @@ object NotificationExtractor {
             val lineMessages = cleanedLines.mapIndexed { idx, line ->
                 parseInboxLine(line, fallbackSender, payload.postTime + idx)
             }
+            val hasDeleted = lineMessages.any { isDeletedText(it.body) }
             return ExtractedNotification(
                 notificationKey = payload.notificationKey,
                 packageName = pkg,
-                conversationId = stableTagId,
                 conversationTitle = cleanConvTitle,
                 senderName = lineMessages.last().sender,
-                title = primaryTitle,
+                title = if (detectedGroup) cleanConvTitle else primaryTitle,
                 summaryBody = cleanedLines.joinToString("\n"),
                 subText = payload.subText?.trim()?.takeIf { it.isNotEmpty() },
                 bigText = payload.bigText?.trim()?.takeIf { it.isNotEmpty() },
                 styleType = NotificationStyleType.INBOX,
                 isGroupConversation = detectedGroup,
+                isDeletedMarker = hasDeleted,
                 messages = lineMessages,
                 postTime = payload.postTime
             )
@@ -277,15 +280,19 @@ object NotificationExtractor {
         return ExtractedNotification(
             notificationKey = payload.notificationKey,
             packageName = pkg,
-            conversationId = stableTagId,
             conversationTitle = cleanConvTitle,
             senderName = fallbackSender,
-            title = primaryTitle,
-            summaryBody = chosenBody,
+            title = if (detectedGroup) cleanConvTitle else primaryTitle,
+            summaryBody = if (detectedGroup && !chosenBody.startsWith("$fallbackSender:")) {
+                "$fallbackSender: $chosenBody"
+            } else {
+                chosenBody
+            },
             subText = payload.subText?.trim()?.takeIf { it.isNotEmpty() },
             bigText = big,
             styleType = if (big != null) NotificationStyleType.BIG_TEXT else NotificationStyleType.STANDARD,
             isGroupConversation = detectedGroup,
+            isDeletedMarker = isDeletedText(chosenBody),
             messages = listOf(singleMsg),
             postTime = payload.postTime
         )
@@ -295,13 +302,31 @@ object NotificationExtractor {
         return title.replace(TRAILING_MSG_COUNT_REGEX, "").trim()
     }
 
+    /**
+     * Parses common WhatsApp/chat group title formats:
+     * - "Group Name: Sender"
+     * - "Group Name (4 mesaj): Sender"
+     * - "Sender @ Group Name"
+     */
     internal fun splitGroupAndSender(title: String): Pair<String, String>? {
-        val idx = title.indexOf(':')
-        if (idx <= 0 || idx >= title.length - 1) return null
-        val groupPart = stripTrailingMessageCount(title.substring(0, idx))
-        val senderPart = title.substring(idx + 1).trim()
-        if (groupPart.isEmpty() || senderPart.isEmpty()) return null
-        return groupPart to senderPart
+        val atIdx = title.indexOf(" @ ")
+        if (atIdx > 0 && atIdx + 3 < title.length) {
+            val senderPart = title.substring(0, atIdx).trim()
+            val groupPart = stripTrailingMessageCount(title.substring(atIdx + 3))
+            if (senderPart.isNotEmpty() && groupPart.isNotEmpty()) {
+                return groupPart to senderPart
+            }
+        }
+
+        val colonIdx = title.indexOf(':')
+        if (colonIdx > 0 && colonIdx < title.length - 1) {
+            val groupPart = stripTrailingMessageCount(title.substring(0, colonIdx))
+            val senderPart = title.substring(colonIdx + 1).trim()
+            if (groupPart.isNotEmpty() && senderPart.isNotEmpty()) {
+                return groupPart to senderPart
+            }
+        }
+        return null
     }
 
     internal fun parseInboxLine(line: String, fallbackTitle: String, timestamp: Long): ExtractedMessage {
@@ -327,7 +352,10 @@ object NotificationExtractor {
     }
 
     internal fun isNoiseText(text: String): Boolean {
-        val normalized = text.trim().lowercase()
-        return normalized in IGNORED_EXACT_TEXTS
+        return text.trim().lowercase() in IGNORED_EXACT_TEXTS
+    }
+
+    internal fun isDeletedText(text: String): Boolean {
+        return text.trim().lowercase() in DELETED_MESSAGE_MARKERS
     }
 }

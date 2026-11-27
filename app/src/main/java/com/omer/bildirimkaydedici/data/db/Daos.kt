@@ -20,6 +20,9 @@ interface NotificationRecordDao {
     @Query("SELECT * FROM notification_records WHERE notificationKey = :key AND isRemoved = 0 ORDER BY postTime DESC, id DESC LIMIT 1")
     suspend fun getActiveByKey(key: String): NotificationRecordEntity?
 
+    @Query("SELECT * FROM notification_records WHERE packageName = :pkg AND LOWER(conversationTitle) = LOWER(:convTitle) AND isGroup = 1 AND isRemoved = 0 ORDER BY postTime DESC, id DESC LIMIT 1")
+    suspend fun getActiveGroupByConversation(pkg: String, convTitle: String): NotificationRecordEntity?
+
     @androidx.room.Update
     suspend fun update(record: NotificationRecordEntity)
 

@@ -479,14 +479,11 @@ private fun NotificationDetailSheet(
             }
         }
 
-        if (record.isRemoved) {
+        if (record.isAppRecalled) {
             Surface(
-                color = (if (record.isAppRecalled) AccentRed else AccentAmber).copy(alpha = 0.12f),
+                color = AccentRed.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(
-                    1.dp,
-                    (if (record.isAppRecalled) AccentRed else AccentAmber).copy(alpha = 0.4f)
-                ),
+                border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -497,23 +494,16 @@ private fun NotificationDetailSheet(
                     Icon(
                         Icons.Rounded.NotificationsOff,
                         contentDescription = null,
-                        tint = if (record.isAppRecalled) AccentRed else AccentAmber,
+                        tint = AccentRed,
                         modifier = Modifier.size(18.dp)
                     )
                     Column {
                         Text(
-                            text = record.removedReason ?: "Bildirim kaldırıldı",
+                            text = record.removedReason ?: "Mesaj silindi veya geri çekildi",
                             color = TextPrimary,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        record.removedTime?.let {
-                            Text(
-                                text = "Kaldırılma: ${formatTimestamp(it)}",
-                                color = TextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
                     }
                 }
             }

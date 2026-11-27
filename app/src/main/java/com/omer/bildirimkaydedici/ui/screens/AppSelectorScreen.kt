@@ -20,10 +20,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,11 +51,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omer.bildirimkaydedici.data.db.AppRuleEntity
 import com.omer.bildirimkaydedici.domain.MonitorMode
+import com.omer.bildirimkaydedici.ui.AppListTab
 import com.omer.bildirimkaydedici.ui.MainViewModel
 import com.omer.bildirimkaydedici.ui.components.AppPackageIcon
 import com.omer.bildirimkaydedici.ui.components.EmptyStateView
 import com.omer.bildirimkaydedici.ui.theme.AccentBlue
 import com.omer.bildirimkaydedici.ui.theme.AccentCyan
+import com.omer.bildirimkaydedici.ui.theme.AccentGreen
 import com.omer.bildirimkaydedici.ui.theme.BgInput
 import com.omer.bildirimkaydedici.ui.theme.BgSurface
 import com.omer.bildirimkaydedici.ui.theme.BgSurfaceAlt
@@ -64,6 +71,7 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
     val filteredApps by viewModel.filteredAppRules.collectAsStateWithLifecycle()
     val allRules by viewModel.appRules.collectAsStateWithLifecycle()
     val searchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
+    val activeTab by viewModel.appListTab.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncingApps.collectAsStateWithLifecycle()
 
     val selectedCount = allRules.count { it.isSelected }
@@ -86,7 +94,11 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = "Seçili: $selectedCount / ${allRules.size} uygulama",
+                    text = if (settings.monitorMode == MonitorMode.ALL) {
+                        "Tüm uygulamalardan bildirim alınıyor"
+                    } else {
+                        "Seçili: $selectedCount uygulama"
+                    },
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -139,14 +151,105 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = settings.monitorMode.description,
-            color = AccentCyan,
-            fontSize = 11.5.sp
-        )
+        Spacer(modifier = Modifier.height(8.dp))
 
-        Spacer(modifier = Modifier.height(10.dp))
+        if (settings.monitorMode == MonitorMode.ALL) {
+            Surface(
+                color = BgSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, StrokeSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = AccentGreen)
+                        Text(
+                            text = "Tüm Uygulamalar İzleniyor",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                    Text(
+                        text = "Şu anda cihazdaki tüm uygulamalardan gelen bildirimler kaydediliyor. Belirli uygulamaları seçmek veya engellemek için yukarıdan bir filtre modu seç.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.setMonitorMode(MonitorMode.ALLOWLIST) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Uygulama Seç", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::selectPopularMessagingApps,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f))
+                        ) {
+                            Text("Mesajlaşmalar", fontSize = 12.sp, color = AccentCyan)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        // Sub-tabs: Selected Only vs All Installed Apps
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = activeTab == AppListTab.SELECTED_ONLY,
+                onClick = { viewModel.setAppListTab(AppListTab.SELECTED_ONLY) },
+                label = { Text("Seçtiklerim ($selectedCount)", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = BgSurface,
+                    labelColor = TextMuted,
+                    selectedContainerColor = AccentBlue.copy(alpha = 0.24f),
+                    selectedLabelColor = AccentCyan
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = activeTab == AppListTab.SELECTED_ONLY,
+                    borderColor = StrokeSubtle,
+                    selectedBorderColor = AccentCyan
+                )
+            )
+
+            FilterChip(
+                selected = activeTab == AppListTab.ALL_APPS,
+                onClick = { viewModel.setAppListTab(AppListTab.ALL_APPS) },
+                label = { Text("Yüklü Uygulamalar", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = BgSurface,
+                    labelColor = TextMuted,
+                    selectedContainerColor = AccentBlue.copy(alpha = 0.24f),
+                    selectedLabelColor = AccentCyan
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = activeTab == AppListTab.ALL_APPS,
+                    borderColor = StrokeSubtle,
+                    selectedBorderColor = AccentCyan
+                )
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         OutlinedTextField(
             value = searchQuery,
@@ -175,7 +278,7 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Quick Actions + System Apps Switch (scroll-safe for narrow phone screens)
+        // Quick Actions + System Apps Switch
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -196,36 +299,30 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
                     Text("Mesajlaşmalar", fontSize = 11.sp, color = AccentCyan, maxLines = 1)
                 }
                 OutlinedButton(
-                    onClick = { viewModel.setAllAppsSelected(true) },
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, StrokeSubtle),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text("Tümü", fontSize = 11.sp, color = TextPrimary, maxLines = 1)
-                }
-                OutlinedButton(
                     onClick = { viewModel.setAllAppsSelected(false) },
                     shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, StrokeSubtle),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Text("Sıfırla", fontSize = 11.sp, color = TextMuted, maxLines = 1)
+                    Text("Seçimi Temizle", fontSize = 11.sp, color = TextMuted, maxLines = 1)
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Sistem", color = TextMuted, fontSize = 11.sp, maxLines = 1)
-                Switch(
-                    checked = settings.showSystemApps,
-                    onCheckedChange = viewModel::setShowSystemApps,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = AccentBlue
+            if (activeTab == AppListTab.ALL_APPS) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Sistem", color = TextMuted, fontSize = 11.sp, maxLines = 1)
+                    Switch(
+                        checked = settings.showSystemApps,
+                        onCheckedChange = viewModel::setShowSystemApps,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = AccentBlue
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -234,8 +331,16 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
         if (filteredApps.isEmpty()) {
             EmptyStateView(
                 icon = Icons.Rounded.Apps,
-                title = "Uygulama bulunamadı",
-                subtitle = "Aramayı temizle veya sağ üstten yüklü uygulamaları yenile."
+                title = if (activeTab == AppListTab.SELECTED_ONLY) {
+                    "Henüz seçili uygulama yok"
+                } else {
+                    "Uygulama bulunamadı"
+                },
+                subtitle = if (activeTab == AppListTab.SELECTED_ONLY) {
+                    "\"Yüklü Uygulamalar\" sekmesine geçip izlemek veya engellemek istediğin uygulamaları işaretle."
+                } else {
+                    "Aramayı temizle veya sağ üstten uygulamaları yenile."
+                }
             )
         } else {
             LazyColumn(
@@ -246,7 +351,6 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
                 items(filteredApps, key = { it.packageName }) { rule ->
                     AppRuleRow(
                         rule = rule,
-                        mode = settings.monitorMode,
                         onToggle = { viewModel.toggleAppSelected(rule) }
                     )
                 }
@@ -258,7 +362,6 @@ fun AppSelectorScreen(viewModel: MainViewModel) {
 @Composable
 private fun AppRuleRow(
     rule: AppRuleEntity,
-    mode: MonitorMode,
     onToggle: () -> Unit
 ) {
     Surface(
@@ -266,7 +369,7 @@ private fun AppRuleRow(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             1.dp,
-            if (rule.isSelected && mode != MonitorMode.ALL) AccentCyan.copy(alpha = 0.55f) else StrokeSubtle
+            if (rule.isSelected) AccentCyan.copy(alpha = 0.55f) else StrokeSubtle
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -302,7 +405,6 @@ private fun AppRuleRow(
             Switch(
                 checked = rule.isSelected,
                 onCheckedChange = { onToggle() },
-                enabled = mode != MonitorMode.ALL,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
                     checkedTrackColor = AccentBlue,

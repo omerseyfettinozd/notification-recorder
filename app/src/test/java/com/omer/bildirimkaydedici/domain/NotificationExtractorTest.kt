@@ -144,11 +144,11 @@ class NotificationExtractorTest {
     }
 
     @Test
-    fun removalReasonFlagsAppRecalls() {
-        assertTrue(RemovalReason.isAppRecalled(NotificationListenerService.REASON_APP_CANCEL))
-        assertTrue(RemovalReason.isAppRecalled(NotificationListenerService.REASON_APP_CANCEL_ALL))
-        assertFalse(RemovalReason.isAppRecalled(NotificationListenerService.REASON_CANCEL))
-        assertTrue(RemovalReason.describe(NotificationListenerService.REASON_APP_CANCEL).contains("geri çekildi"))
+    fun removalReasonDescribesClickWithoutClaimingRecall() {
+        assertTrue(RemovalReason.describe(NotificationListenerService.REASON_CLICK).contains("kapatıldı"))
+        assertTrue(NotificationExtractor.isDeletedText("Bu mesaj silindi"))
+        assertTrue(NotificationExtractor.isDeletedText("This message was deleted"))
+        assertFalse(NotificationExtractor.isDeletedText("Normal mesaj"))
     }
 
     @Test
@@ -189,10 +189,10 @@ class NotificationExtractorTest {
         )
         val msgFromAyse = NotificationExtractor.extractFromPayload(
             RawNotificationPayload(
-                notificationKey = "0|com.whatsapp|1|120363999@g.us|101",
+                notificationKey = "0|com.whatsapp|2|null|101",
                 packageName = "com.whatsapp",
-                notificationTag = "120363999@g.us",
-                title = "Proje Grubu (2 mesaj): Ayşe",
+                notificationTag = null,
+                title = "Ayşe @ Proje Grubu (2 mesaj)",
                 bigTitle = null,
                 text = "Evet hazırım!",
                 bigText = null,

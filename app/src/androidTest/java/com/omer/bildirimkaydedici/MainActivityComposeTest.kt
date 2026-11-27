@@ -35,6 +35,7 @@ class MainActivityComposeTest {
         composeRule.onNodeWithText("Sadece Seçilenler").performClick()
         composeRule.onNodeWithText("Mesajlaşmalar").performClick()
         composeRule.onNodeWithText("Tüm Uygulamalar").performClick()
+        composeRule.onNodeWithText("Tüm Uygulamalar İzleniyor").assertIsDisplayed()
 
         composeRule.onNodeWithText("Ayarlar").performClick()
         composeRule.onNodeWithText("Ayarlar & Tanılama").assertIsDisplayed()
@@ -55,7 +56,6 @@ class MainActivityComposeTest {
                 ExtractedNotification(
                     notificationKey = "test|key|group",
                     packageName = "com.whatsapp",
-                    conversationId = null,
                     conversationTitle = "UI Test Grubu",
                     senderName = "Ayşe",
                     title = "UI Test Grubu",
@@ -64,6 +64,7 @@ class MainActivityComposeTest {
                     bigText = null,
                     styleType = NotificationStyleType.MESSAGING,
                     isGroupConversation = true,
+                    isDeletedMarker = false,
                     messages = listOf(
                         ExtractedMessage("Ahmet", "Selam", now - 2_000L),
                         ExtractedMessage("Ayşe", "Akşam hazır mıyız?", now - 1_000L)

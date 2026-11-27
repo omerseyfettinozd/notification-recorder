@@ -50,10 +50,18 @@ class NotificationRepository(private val context: Context) {
     suspend fun saveExtractedNotification(extracted: ExtractedNotification) {
         val appName = resolveAppName(extracted.packageName)
         val fingerprint = extracted.recordFingerprint()
-        val activeSameKey = recordDao.getActiveByKey(extracted.notificationKey)
+        val activeMatch = recordDao.getActiveByKey(extracted.notificationKey)
+            ?: if (extracted.isGroupConversation) {
+                recordDao.getActiveGroupByConversation(
+                    extracted.packageName,
+                    extracted.conversationTitle
+                )
+            } else {
+                null
+            }
 
-        if (activeSameKey != null) {
-            val previousMsgs = deserializeMessages(activeSameKey.messagesJson)
+        if (activeMatch != null) {
+            val previousMsgs = deserializeMessages(activeMatch.messagesJson)
             val mergedMsgs = mergeMessages(
                 packageName = extracted.packageName,
                 conversationTitle = extracted.conversationTitle,
@@ -61,25 +69,37 @@ class NotificationRepository(private val context: Context) {
                 incoming = extracted.messages
             )
             val mergedSummary = if (mergedMsgs.size == 1) {
-                mergedMsgs.first().body
+                if (extracted.isGroupConversation) {
+                    "${mergedMsgs.first().sender}: ${mergedMsgs.first().body}"
+                } else {
+                    mergedMsgs.first().body
+                }
             } else {
                 mergedMsgs.joinToString("\n") { "${it.sender}: ${it.body}" }
             }
             val latestMsg = mergedMsgs.lastOrNull()
+            val recalledNow = activeMatch.isAppRecalled || extracted.isDeletedMarker
             recordDao.update(
-                activeSameKey.copy(
+                activeMatch.copy(
+                    notificationKey = extracted.notificationKey,
                     appName = appName,
                     conversationTitle = extracted.conversationTitle,
                     senderName = latestMsg?.sender ?: extracted.senderName,
-                    title = extracted.title,
+                    title = if (extracted.isGroupConversation) extracted.conversationTitle else extracted.title,
                     body = mergedSummary,
-                    subText = extracted.subText ?: activeSameKey.subText,
-                    bigText = extracted.bigText ?: activeSameKey.bigText,
+                    subText = extracted.subText ?: activeMatch.subText,
+                    bigText = extracted.bigText ?: activeMatch.bigText,
                     styleType = extracted.styleType.name,
                     messageCount = mergedMsgs.size,
                     messagesJson = serializeMessages(mergedMsgs),
-                    isGroup = extracted.isGroupConversation || activeSameKey.isGroup,
-                    postTime = maxOf(activeSameKey.postTime, extracted.postTime),
+                    isGroup = extracted.isGroupConversation || activeMatch.isGroup,
+                    isAppRecalled = recalledNow,
+                    removedReason = if (recalledNow && activeMatch.removedReason == null) {
+                        "Mesaj silindi veya geri çekildi"
+                    } else {
+                        activeMatch.removedReason
+                    },
+                    postTime = maxOf(activeMatch.postTime, extracted.postTime),
                     fingerprint = fingerprint
                 )
             )
@@ -105,6 +125,8 @@ class NotificationRepository(private val context: Context) {
                         messageCount = extracted.messages.size,
                         messagesJson = serializeMessages(extracted.messages),
                         isGroup = extracted.isGroupConversation,
+                        isAppRecalled = extracted.isDeletedMarker,
+                        removedReason = if (extracted.isDeletedMarker) "Mesaj silindi veya geri çekildi" else null,
                         postTime = extracted.postTime,
                         fingerprint = fingerprint
                     )
@@ -125,6 +147,7 @@ class NotificationRepository(private val context: Context) {
                 messageTimestamp = msg.timestamp,
                 isGroup = extracted.isGroupConversation,
                 isHistoric = msg.isHistoric,
+                isRecalled = extracted.isDeletedMarker,
                 uniqueFingerprint = msg.fingerprint(extracted.packageName, extracted.conversationTitle)
             )
         }
@@ -136,17 +159,13 @@ class NotificationRepository(private val context: Context) {
     }
 
     suspend fun markNotificationRemoved(notificationKey: String, reason: Int, removedTime: Long) {
-        val isRecalled = RemovalReason.isAppRecalled(reason)
         val label = RemovalReason.describe(reason)
         recordDao.markRemovedByKey(
             key = notificationKey,
-            isAppRecalled = isRecalled,
+            isAppRecalled = false,
             reason = label,
             removedTime = removedTime
         )
-        if (isRecalled) {
-            chatDao.markRecalledByKey(notificationKey)
-        }
     }
 
     suspend fun deleteRecord(id: Long) {
