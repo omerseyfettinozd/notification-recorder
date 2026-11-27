@@ -5,11 +5,44 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
+    tableName = "contacts",
+    indices = [
+        Index(value = ["packageName", "isGroup", "normalizedName"], unique = true),
+        Index(value = ["packageName"]),
+        Index(value = ["lastActivityAt"])
+    ]
+)
+data class ContactEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val packageName: String,
+    val displayName: String,
+    val normalizedName: String,
+    val isGroup: Boolean,
+    val stableKey: String? = null,
+    val createdAt: Long,
+    val lastActivityAt: Long
+)
+
+@Entity(
+    tableName = "contact_aliases",
+    indices = [
+        Index(value = ["contactId"])
+    ]
+)
+data class ContactAliasEntity(
+    @PrimaryKey
+    val aliasKey: String,
+    val contactId: Long
+)
+
+@Entity(
     tableName = "notification_records",
     indices = [
         Index(value = ["packageName"]),
         Index(value = ["postTime"]),
-        Index(value = ["notificationKey"])
+        Index(value = ["notificationKey"]),
+        Index(value = ["contactId"])
     ]
 )
 data class NotificationRecordEntity(
@@ -36,7 +69,8 @@ data class NotificationRecordEntity(
     val fingerprint: String,
     val mediaPathsJson: String = "[]",
     val isViewOnce: Boolean = false,
-    val recalledSummary: String? = null
+    val recalledSummary: String? = null,
+    val contactId: Long? = null
 )
 
 @Entity(
@@ -87,5 +121,7 @@ data class ConversationSummary(
     val lastTimestamp: Long,
     val messageCount: Int,
     val recalledCount: Int,
-    val mediaCount: Int = 0
+    val mediaCount: Int = 0,
+    val contactId: Long? = null,
+    val stableKey: String? = null
 )

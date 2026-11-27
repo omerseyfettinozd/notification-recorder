@@ -28,6 +28,12 @@ data class ExtractedMessage(
         val mediaTag = mediaPath?.substringAfterLast('/').orEmpty()
         return "$packageName|${conversationTitle.trim().lowercase()}|${sender.trim()}|${body.trim()}|$mediaTag|$bucket"
     }
+
+    fun fingerprintForContact(contactId: Long): String {
+        val bucket = timestamp / 2_000L
+        val mediaTag = mediaPath?.substringAfterLast('/').orEmpty()
+        return "contact:$contactId|${sender.trim()}|${body.trim()}|$mediaTag|$bucket"
+    }
 }
 
 data class RawMessageInput(
@@ -36,13 +42,16 @@ data class RawMessageInput(
     val timestamp: Long,
     val isHistoric: Boolean = false,
     val mediaPath: String? = null,
-    val mediaMimeType: String? = null
+    val mediaMimeType: String? = null,
+    val senderKey: String? = null,
+    val senderUri: String? = null
 )
 
 data class RawNotificationPayload(
     val notificationKey: String,
     val packageName: String?,
     val notificationTag: String? = null,
+    val shortcutId: String? = null,
     val title: String?,
     val bigTitle: String?,
     val text: String?,
@@ -73,7 +82,13 @@ data class ExtractedNotification(
     val messages: List<ExtractedMessage>,
     val postTime: Long,
     val mediaPaths: List<String> = emptyList(),
-    val isViewOnce: Boolean = false
+    val isViewOnce: Boolean = false,
+    val shortcutId: String? = null,
+    val notificationTag: String? = null,
+    val personKey: String? = null,
+    val personUri: String? = null,
+    val isGroupSummary: Boolean = false,
+    val rawTextLines: List<String> = emptyList()
 ) {
     fun recordFingerprint(): String {
         val lastMsg = messages.lastOrNull()?.body.orEmpty()
@@ -183,7 +198,9 @@ object NotificationExtractor {
                     timestamp = if (msg.timestamp > 0) msg.timestamp else sbn.postTime,
                     isHistoric = historic,
                     mediaPath = capturedMedia?.filePath,
-                    mediaMimeType = capturedMedia?.mimeType
+                    mediaMimeType = capturedMedia?.mimeType,
+                    senderKey = msg.person?.key,
+                    senderUri = msg.person?.uri
                 )
             }
         } else {
@@ -196,11 +213,17 @@ object NotificationExtractor {
             ?: emptyList()
 
         val isSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val shortcutId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            notification.shortcutId?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
 
         val payload = RawNotificationPayload(
             notificationKey = sbn.key ?: "${sbn.packageName}:${sbn.id}:${sbn.postTime}",
             packageName = sbn.packageName,
             notificationTag = sbn.tag,
+            shortcutId = shortcutId,
             title = title,
             bigTitle = bigTitle,
             text = text,
@@ -326,6 +349,16 @@ object NotificationExtractor {
             } else {
                 enrichedMessages.joinToString("\n") { "${it.sender}: ${it.body}" }
             }
+            val directPersonKey = if (!detectedGroup) {
+                payload.messagingMessages.lastOrNull { !it.senderKey.isNullOrBlank() }?.senderKey
+            } else {
+                null
+            }
+            val directPersonUri = if (!detectedGroup) {
+                payload.messagingMessages.lastOrNull { !it.senderUri.isNullOrBlank() }?.senderUri
+            } else {
+                null
+            }
             return ExtractedNotification(
                 notificationKey = payload.notificationKey,
                 packageName = pkg,
@@ -341,7 +374,13 @@ object NotificationExtractor {
                 messages = enrichedMessages,
                 postTime = payload.postTime,
                 mediaPaths = allMediaPaths,
-                isViewOnce = hasViewOnce
+                isViewOnce = hasViewOnce,
+                shortcutId = payload.shortcutId,
+                notificationTag = payload.notificationTag,
+                personKey = directPersonKey,
+                personUri = directPersonUri,
+                isGroupSummary = payload.isGroupSummary,
+                rawTextLines = payload.textLines
             )
         }
 
@@ -377,7 +416,11 @@ object NotificationExtractor {
                 messages = lineMessages,
                 postTime = payload.postTime,
                 mediaPaths = allMediaPaths,
-                isViewOnce = hasViewOnce
+                isViewOnce = hasViewOnce,
+                shortcutId = payload.shortcutId,
+                notificationTag = payload.notificationTag,
+                isGroupSummary = payload.isGroupSummary,
+                rawTextLines = cleanedLines
             )
         }
 
@@ -426,7 +469,11 @@ object NotificationExtractor {
             messages = listOf(singleMsg),
             postTime = payload.postTime,
             mediaPaths = allMediaPaths,
-            isViewOnce = hasViewOnce
+            isViewOnce = hasViewOnce,
+            shortcutId = payload.shortcutId,
+            notificationTag = payload.notificationTag,
+            isGroupSummary = payload.isGroupSummary,
+            rawTextLines = payload.textLines
         )
     }
 

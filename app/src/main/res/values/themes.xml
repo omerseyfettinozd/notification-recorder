@@ -1,7 +1,8 @@
 <resources>
-    <style name="Theme.BildirimKaydedici" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.BildirimKaydedici" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg_main</item>
         <item name="android:statusBarColor">@color/bg_main</item>
-        <item name="android:navigationBarColor">@color/bg_main</item>
+        <item name="android:navigationBarColor">@color/bg_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

@@ -8,9 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class RetentionPolicy(val days: Int, val label: String) {
-    UNLIMITED(0, "Sınırsız"),
-    DAYS_7(7, "7 Gün"),
-    DAYS_30(30, "30 Gün");
+    DAYS_7(7, "7 gün"),
+    DAYS_30(30, "30 gün"),
+    UNLIMITED(0, "Süresiz");
 
     companion object {
         fun fromDays(days: Int): RetentionPolicy {

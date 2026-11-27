@@ -2,10 +2,14 @@ package com.omer.bildirimkaydedici.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,37 +17,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -54,275 +56,383 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.omer.bildirimkaydedici.data.db.NotificationRecordEntity
-import com.omer.bildirimkaydedici.data.repo.NotificationRepository
 import com.omer.bildirimkaydedici.domain.ExportFormatter
-import com.omer.bildirimkaydedici.domain.ExtractedMessage
 import com.omer.bildirimkaydedici.domain.MonitorMode
+import com.omer.bildirimkaydedici.service.NotificationCatchService
 import com.omer.bildirimkaydedici.ui.MainViewModel
+import com.omer.bildirimkaydedici.ui.TimelineContactRow
 import com.omer.bildirimkaydedici.ui.TimelineFilterChip
-import com.omer.bildirimkaydedici.ui.components.AppPackageIcon
 import com.omer.bildirimkaydedici.ui.components.CapturedMediaStrip
+import com.omer.bildirimkaydedici.ui.components.ContactAvatarWithBadge
 import com.omer.bildirimkaydedici.ui.components.EmptyStateView
 import com.omer.bildirimkaydedici.ui.components.FullScreenMediaDialog
-import com.omer.bildirimkaydedici.ui.components.StatusPill
+import com.omer.bildirimkaydedici.ui.components.LatteSearchBar
+import com.omer.bildirimkaydedici.ui.components.SutluBadge
+import com.omer.bildirimkaydedici.ui.components.SutluSectionHeader
+import com.omer.bildirimkaydedici.ui.components.TimelineMediaGrid
+import com.omer.bildirimkaydedici.ui.components.cleanDisplayMessageText
 import com.omer.bildirimkaydedici.ui.components.copyToClipboard
-import com.omer.bildirimkaydedici.ui.components.formatTimestamp
-import com.omer.bildirimkaydedici.ui.theme.AccentAmber
-import com.omer.bildirimkaydedici.ui.theme.AccentBlue
-import com.omer.bildirimkaydedici.ui.theme.AccentCyan
-import com.omer.bildirimkaydedici.ui.theme.AccentGreen
-import com.omer.bildirimkaydedici.ui.theme.AccentPurple
-import com.omer.bildirimkaydedici.ui.theme.AccentRed
-import com.omer.bildirimkaydedici.ui.theme.BgInput
-import com.omer.bildirimkaydedici.ui.theme.BgSurface
-import com.omer.bildirimkaydedici.ui.theme.BgSurfaceAlt
-import com.omer.bildirimkaydedici.ui.theme.StrokeSubtle
-import com.omer.bildirimkaydedici.ui.theme.TextMuted
-import com.omer.bildirimkaydedici.ui.theme.TextPrimary
+import com.omer.bildirimkaydedici.ui.components.formatTimeHHmm
+import com.omer.bildirimkaydedici.ui.theme.BubbleWhite
+import com.omer.bildirimkaydedici.ui.theme.CardOutline
+import com.omer.bildirimkaydedici.ui.theme.CayContainer
+import com.omer.bildirimkaydedici.ui.theme.CayMedia
+import com.omer.bildirimkaydedici.ui.theme.CayOnContainer
+import com.omer.bildirimkaydedici.ui.theme.ChipBorder
+import com.omer.bildirimkaydedici.ui.theme.DividerLine
+import com.omer.bildirimkaydedici.ui.theme.ErrorRed
+import com.omer.bildirimkaydedici.ui.theme.EspressoText
+import com.omer.bildirimkaydedici.ui.theme.FrauncesFontFamily
+import com.omer.bildirimkaydedici.ui.theme.HealthyContainer
+import com.omer.bildirimkaydedici.ui.theme.HealthyGreen
+import com.omer.bildirimkaydedici.ui.theme.HealthyOnContainer
+import com.omer.bildirimkaydedici.ui.theme.KahvePrimary
+import com.omer.bildirimkaydedici.ui.theme.KremaSurface
+import com.omer.bildirimkaydedici.ui.theme.MutedText
+import com.omer.bildirimkaydedici.ui.theme.NunitoFontFamily
+import com.omer.bildirimkaydedici.ui.theme.OnPrimaryCream
+import com.omer.bildirimkaydedici.ui.theme.SecondaryButtonBg
+import com.omer.bildirimkaydedici.ui.theme.SecondaryText
+import com.omer.bildirimkaydedici.ui.theme.SectionHeaderColor
+import com.omer.bildirimkaydedici.ui.theme.SubtleHintText
+import com.omer.bildirimkaydedici.ui.theme.SutBackground
+import com.omer.bildirimkaydedici.ui.theme.TarcinBodyText
+import com.omer.bildirimkaydedici.ui.theme.TarcinContainer
+import com.omer.bildirimkaydedici.ui.theme.TarcinDark
+import com.omer.bildirimkaydedici.ui.theme.TarcinText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimelineScreen(viewModel: MainViewModel) {
+fun TimelineScreen(
+    viewModel: MainViewModel,
+    onOpenConversation: (String) -> Unit
+) {
     val context = LocalContext.current
     val allRecords by viewModel.allRecords.collectAsStateWithLifecycle()
-    val filteredRecords by viewModel.filteredRecords.collectAsStateWithLifecycle()
+    val dayGroups by viewModel.timelineDayGroups.collectAsStateWithLifecycle()
+    val stats by viewModel.timelineStats.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val activeChip by viewModel.timelineChip.collectAsStateWithLifecycle()
     val selectedPkg by viewModel.selectedPackageFilter.collectAsStateWithLifecycle()
     val health by viewModel.healthState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val appRules by viewModel.appRules.collectAsStateWithLifecycle()
 
-    var inspectingRecord by remember { mutableStateOf<NotificationRecordEntity?>(null) }
+    var inspectingRow by remember { mutableStateOf<TimelineContactRow?>(null) }
     var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
+    var appMenuExpanded by remember { mutableStateOf(false) }
 
     val distinctApps = remember(allRecords) {
         allRecords
             .distinctBy { it.packageName }
             .map { it.packageName to it.appName }
+            .sortedBy { it.second.lowercase() }
     }
+    val selectedAppLabel = remember(selectedPkg, distinctApps) {
+        distinctApps.firstOrNull { it.first == selectedPkg }?.second
+    }
+    val selectedRuleCount = remember(appRules) { appRules.count { it.isSelected } }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .background(SutBackground),
+        contentPadding = PaddingValues(bottom = 20.dp)
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
+        item(key = "header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Akış",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = EspressoText
+                        )
+                        val subtitle = when (settings.monitorMode) {
+                            MonitorMode.ALL -> "Tüm uygulamalar izleniyor"
+                            MonitorMode.ALLOWLIST -> "$selectedRuleCount uygulama izleniyor"
+                            MonitorMode.BLOCKLIST -> "$selectedRuleCount uygulama hariç tutuluyor"
+                        }
+                        Text(
+                            text = subtitle,
+                            fontFamily = NunitoFontFamily,
+                            fontSize = 14.sp,
+                            color = MutedText
+                        )
+                    }
 
-        // Header + Live Badges
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = "Bildirim Akışı",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                val today = viewModel.countToday(allRecords)
-                Text(
-                    text = "Toplam ${allRecords.size} · Bugün $today · Mod: ${settings.monitorMode.label}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-
-            StatusPill(
-                text = when {
-                    !health.listenerPermissionGranted -> "İzin Yok"
-                    health.listenerServiceConnected -> "Dinliyor"
-                    health.listenerReconnecting -> "Bağlanıyor..."
-                    else -> "Beklemede"
-                },
-                color = when {
-                    !health.listenerPermissionGranted -> AccentRed
-                    health.listenerServiceConnected -> AccentGreen
-                    health.listenerReconnecting -> AccentCyan
-                    else -> AccentAmber
+                    ListeningStatusPill(
+                        granted = health.listenerPermissionGranted,
+                        connected = health.listenerServiceConnected,
+                        reconnecting = health.listenerReconnecting,
+                        onClick = {
+                            if (!health.listenerPermissionGranted) {
+                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            } else if (!health.listenerServiceConnected) {
+                                viewModel.rebindListenerService()
+                                Toast.makeText(context, "Servise yeniden bağlanılıyor...", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
                 }
-            )
-        }
 
-        if (!health.listenerPermissionGranted) {
-            Spacer(modifier = Modifier.height(10.dp))
-            StatusBanner(
-                accentColor = AccentRed,
-                title = "Bildirim Okuma İzni Kapalı",
-                subtitle = "Gelen bildirimleri yakalamak için sistem iznini aktif et.",
-                actionLabel = "İzin Ver",
-                onActionClick = {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                LatteSearchBar(
+                    value = searchQuery,
+                    onValueChange = viewModel::updateSearchQuery,
+                    placeholder = "Mesaj, kişi veya uygulama ara"
+                )
+
+                // 3-up statistics strip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatCard(
+                        value = stats.todayCount.toString(),
+                        label = "bugün",
+                        valueColor = KahvePrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatCard(
+                        value = stats.recalledCount.toString(),
+                        label = "kurtarıldı",
+                        valueColor = TarcinText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatCard(
+                        value = stats.mediaCount.toString(),
+                        label = "medya",
+                        valueColor = CayMedia,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            )
-        } else if (!health.listenerServiceConnected) {
-            Spacer(modifier = Modifier.height(10.dp))
-            StatusBanner(
-                accentColor = if (health.listenerReconnecting) AccentCyan else AccentAmber,
-                title = if (health.listenerReconnecting) "Servis Bağlantısı Kuruluyor..." else "Servis Bağlantısı Beklemede",
-                subtitle = "Güncelleme veya sistem kısıtlaması sonrası otomatik onarım çalışıyor.",
-                actionLabel = "Yeniden Bağla",
-                onActionClick = viewModel::rebindListenerService
-            )
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+                // Horizontal filter chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TimelineFilterChip.entries.forEach { chip ->
+                        val isSelected = activeChip == chip
+                        TimelineChipButton(
+                            label = chip.label,
+                            selected = isSelected,
+                            leadingDotColor = if (chip == TimelineFilterChip.RECALLED && !isSelected) TarcinText else null,
+                            onClick = { viewModel.updateTimelineChip(chip) }
+                        )
+                    }
 
-        // Search field
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = viewModel::updateSearchQuery,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = {
-                Text("Mesaj, gönderen, uygulama veya içerik ara...", color = TextMuted, fontSize = 13.sp)
-            },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted)
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Temizle", tint = TextMuted)
+                    Box {
+                        val isAppFiltered = selectedPkg != null
+                        TimelineChipButton(
+                            label = selectedAppLabel ?: "Uygulama",
+                            selected = isAppFiltered,
+                            showDropdownChevron = true,
+                            onClick = {
+                                if (distinctApps.isEmpty()) {
+                                    Toast.makeText(context, "Henüz kayıtlı uygulama yok", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    appMenuExpanded = true
+                                }
+                            }
+                        )
+                        DropdownMenu(
+                            expanded = appMenuExpanded,
+                            onDismissRequest = { appMenuExpanded = false },
+                            containerColor = KremaSurface
+                        ) {
+                            if (selectedPkg != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Tüm uygulamalar",
+                                            fontFamily = NunitoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KahvePrimary
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.updatePackageFilter(null)
+                                        appMenuExpanded = false
+                                    }
+                                )
+                            }
+                            distinctApps.forEach { (pkg, name) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = name,
+                                            fontFamily = NunitoFontFamily,
+                                            fontWeight = if (pkg == selectedPkg) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = if (pkg == selectedPkg) KahvePrimary else EspressoText
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.updatePackageFilter(pkg)
+                                        appMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
-            },
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = BgInput,
-                unfocusedContainerColor = BgInput,
-                focusedBorderColor = AccentCyan,
-                unfocusedBorderColor = StrokeSubtle,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary
-            )
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Filter Chips Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TimelineFilterChip.entries.forEach { chip ->
-                val selected = activeChip == chip
-                FilterChip(
-                    selected = selected,
-                    onClick = { viewModel.updateTimelineChip(chip) },
-                    label = { Text(chip.label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = BgSurface,
-                        labelColor = TextMuted,
-                        selectedContainerColor = AccentBlue.copy(alpha = 0.24f),
-                        selectedLabelColor = AccentCyan
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = StrokeSubtle,
-                        selectedBorderColor = AccentCyan
-                    )
-                )
-            }
-
-            distinctApps.forEach { (pkg, name) ->
-                val selected = selectedPkg == pkg
-                FilterChip(
-                    selected = selected,
-                    onClick = { viewModel.updatePackageFilter(pkg) },
-                    label = { Text(name, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = BgSurface,
-                        labelColor = TextMuted,
-                        selectedContainerColor = AccentCyan.copy(alpha = 0.2f),
-                        selectedLabelColor = TextPrimary
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = StrokeSubtle,
-                        selectedBorderColor = AccentCyan
-                    )
-                )
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        if (filteredRecords.isEmpty()) {
-            EmptyStateView(
-                icon = Icons.Rounded.NotificationsNone,
-                title = if (allRecords.isEmpty()) "Henüz bildirim kaydedilmedi" else "Eşleşen kayıt bulunamadı",
-                subtitle = if (allRecords.isEmpty()) {
-                    "Bildirim izni aktifken gelen tüm mesaj ve bildirimler tam içeriğiyle burada toplanır."
-                } else {
-                    "Arama metnini veya aktif filtreleri değiştirerek tekrar dene."
-                }
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(filteredRecords, key = { it.id }) { record ->
-                    NotificationCard(
-                        record = record,
-                        onClick = { inspectingRecord = record },
-                        onImageClick = { path -> fullScreenImagePath = path }
+        if (dayGroups.isEmpty()) {
+            item(key = "empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                ) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.NotificationsNone,
+                        title = if (allRecords.isEmpty()) "Henüz bildirim kaydedilmedi" else "Eşleşen kayıt bulunamadı",
+                        subtitle = if (allRecords.isEmpty()) {
+                            "Bildirim izni aktifken gelen tüm mesaj ve bildirimler kişi bazlı burada toplanır."
+                        } else {
+                            "Arama metnini veya aktif filtreleri değiştirerek tekrar dene."
+                        }
                     )
+                }
+            }
+        } else {
+            items(dayGroups, key = { it.dayKey }) { group ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SutluSectionHeader(text = group.dayHeader)
+
+                    Surface(
+                        color = KremaSurface,
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, CardOutline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            group.rows.forEachIndexed { idx, row ->
+                                TimelinePersonRow(
+                                    row = row,
+                                    onClick = { inspectingRow = row },
+                                    onMediaClick = { path -> fullScreenImagePath = path }
+                                )
+                                if (idx < group.rows.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 70.dp),
+                                        thickness = 1.dp,
+                                        color = DividerLine
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    inspectingRecord?.let { record ->
+    inspectingRow?.let { row ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { inspectingRecord = null },
+            onDismissRequest = { inspectingRow = null },
             sheetState = sheetState,
-            containerColor = BgSurface
+            containerColor = KremaSurface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 10.dp, bottom = 6.dp)
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ChipBorder)
+                )
+            }
         ) {
+            val contentIntent = remember(row.latestRecord.notificationKey) {
+                NotificationCatchService.getContentIntent(row.latestRecord.notificationKey)
+            }
+            val launchIntent = remember(row.packageName) {
+                context.packageManager.getLaunchIntentForPackage(row.packageName)
+            }
+
             NotificationDetailSheet(
-                record = record,
+                row = row,
                 currentMode = settings.monitorMode,
-                onCopyAll = {
-                    val parsed = NotificationRepository.deserializeMessages(record.messagesJson)
-                    val content = if (parsed.size > 1) {
-                        parsed.joinToString("\n") { "${it.sender}: ${it.body}" }
-                    } else {
-                        "${record.title}\n${record.body}"
-                    }
-                    copyToClipboard(context, record.title, content)
+                canOpenInApp = contentIntent != null || launchIntent != null,
+                onOpenConversation = {
+                    inspectingRow = null
+                    onOpenConversation(row.conversationKey)
                 },
-                onShareJson = {
-                    val json = ExportFormatter.toJson(listOf(record))
+                onCopy = {
+                    val content = if (row.messagesToday.size > 1) {
+                        row.messagesToday.joinToString("\n") {
+                            "${it.sender}: ${cleanDisplayMessageText(it.body)}"
+                        }
+                    } else {
+                        "${row.displayName}\n${cleanDisplayMessageText(row.messagesToday.lastOrNull()?.body ?: row.latestRecord.body)}"
+                    }
+                    copyToClipboard(context, row.displayName, content)
+                },
+                onShare = {
+                    val json = ExportFormatter.toJson(listOf(row.latestRecord))
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "${record.appName} - ${record.title}")
+                        putExtra(Intent.EXTRA_SUBJECT, "${row.appName} - ${row.displayName}")
                         putExtra(Intent.EXTRA_TEXT, json)
                     }
                     context.startActivity(Intent.createChooser(intent, "Bildirimi Paylaş"))
                 },
+                onOpenInApp = {
+                    val opened = if (contentIntent != null) {
+                        runCatching { contentIntent.send(); true }.getOrElse { false }
+                    } else {
+                        false
+                    }
+                    if (!opened && launchIntent != null) {
+                        runCatching { context.startActivity(launchIntent) }
+                    } else if (!opened) {
+                        Toast.makeText(context, "Uygulama açılamadı", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onExcludeApp = {
-                    viewModel.excludePackageFromMonitor(record.packageName, record.appName)
-                    inspectingRecord = null
+                    viewModel.excludePackageFromMonitor(row.packageName, row.appName)
+                    inspectingRow = null
                 },
                 onDelete = {
-                    viewModel.deleteRecord(record.id)
-                    inspectingRecord = null
+                    viewModel.deleteRecordsByIds(row.recordIds)
+                    inspectingRow = null
                 },
-                onImageClick = { path -> fullScreenImagePath = path },
-                onClose = { inspectingRecord = null }
+                onMediaClick = { path -> fullScreenImagePath = path },
+                onClose = { inspectingRow = null }
             )
         }
     }
@@ -336,166 +446,339 @@ fun TimelineScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun StatusBanner(
-    accentColor: Color,
-    title: String,
-    subtitle: String,
-    actionLabel: String,
-    onActionClick: () -> Unit
+private fun ListeningStatusPill(
+    granted: Boolean,
+    connected: Boolean,
+    reconnecting: Boolean,
+    onClick: () -> Unit
 ) {
+    val isHealthy = granted && connected
+    val bgColor = if (isHealthy) HealthyContainer else TarcinContainer
+    val textColor = if (isHealthy) HealthyOnContainer else TarcinDark
+    val dotColor = if (isHealthy) HealthyGreen else TarcinText
+    val label = when {
+        !granted -> "İzin yok"
+        connected -> "Dinliyor"
+        reconnecting -> "Bağlanıyor"
+        else -> "Beklemede"
+    }
+
     Surface(
-        color = accentColor.copy(alpha = 0.12f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
+        color = bgColor,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .height(36.dp)
+            .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = accentColor)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = subtitle,
-                    color = TextMuted,
-                    fontSize = 11.5.sp
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(dotColor.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
                 )
             }
-            Button(
-                onClick = onActionClick,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
-                shape = RoundedCornerShape(9.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = label,
+                color = textColor,
+                fontFamily = NunitoFontFamily,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCard(
+    value: String,
+    label: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = KremaSurface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, CardOutline),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                fontFamily = FrauncesFontFamily,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                fontFamily = NunitoFontFamily,
+                fontSize = 12.5.sp,
+                color = MutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimelineChipButton(
+    label: String,
+    selected: Boolean,
+    leadingDotColor: Color? = null,
+    showDropdownChevron: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = if (selected) KahvePrimary else Color.Transparent
+    val fg = if (selected) OnPrimaryCream else SecondaryText
+    val border = if (selected) null else BorderStroke(1.dp, ChipBorder)
+
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(18.dp),
+        border = border,
+        modifier = Modifier
+            .height(36.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (selected) 16.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(leadingDotColor)
+                )
+            }
+            Text(
+                text = label,
+                color = fg,
+                fontFamily = NunitoFontFamily,
+                fontSize = 14.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1
+            )
+            if (showDropdownChevron) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun NotificationCard(
-    record: NotificationRecordEntity,
+private fun TimelinePersonRow(
+    row: TimelineContactRow,
     onClick: () -> Unit,
-    onImageClick: (String) -> Unit
+    onMediaClick: (String) -> Unit
 ) {
-    val mediaPaths = remember(record.mediaPathsJson) {
-        NotificationRepository.deserializeMediaPaths(record.mediaPathsJson)
-    }
-    Surface(
-        color = BgSurface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            1.dp,
-            if (record.isAppRecalled || !record.recalledSummary.isNullOrBlank()) {
-                AccentRed.copy(alpha = 0.45f)
-            } else {
-                StrokeSubtle
-            }
-        ),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .clickable(onClick = onClick)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        ContactAvatarWithBadge(
+            displayName = row.displayName,
+            packageName = row.packageName,
+            appName = row.appName,
+            colorSeed = row.contactId ?: row.conversationKey.hashCode().toLong(),
+            isGroup = row.isGroup,
+            avatarSize = 44.dp,
+            badgeSize = 20.dp
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                AppPackageIcon(
-                    packageName = record.packageName,
-                    fallbackLabel = record.appName,
-                    size = 34.dp
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = EspressoText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        ) {
+                            append(row.displayName)
+                        }
+                        if (row.isGroup) {
+                            withStyle(
+                                SpanStyle(
+                                    color = MutedText,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            ) {
+                                append(" · grup")
+                            }
+                        }
+                    },
+                    fontFamily = NunitoFontFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = record.appName,
-                            color = AccentCyan,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (record.messageCount > 1) {
-                            MiniBadge(
-                                text = "${record.messageCount} mesaj",
-                                color = AccentPurple
-                            )
-                        }
-                        if (mediaPaths.isNotEmpty()) {
-                            MiniBadge(
-                                text = "${mediaPaths.size} Medya",
-                                color = AccentCyan
-                            )
-                        }
-                        if (record.isViewOnce) {
-                            MiniBadge(text = "Tek Gönderimlik", color = AccentAmber)
-                        }
-                        if (record.isAppRecalled || !record.recalledSummary.isNullOrBlank()) {
-                            MiniBadge(text = "Geri Çekildi", color = AccentRed)
-                        }
-                    }
-                    Text(
-                        text = formatTimestamp(record.postTime),
-                        color = TextMuted,
-                        fontSize = 11.sp
-                    )
-                }
+
+                Text(
+                    text = formatTimeHHmm(row.latestTimestamp),
+                    fontFamily = NunitoFontFamily,
+                    fontSize = 13.sp,
+                    color = MutedText
+                )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = record.title,
-                color = TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(3.dp))
-
-            Text(
-                text = record.body,
-                color = Color(0xFFCBD5E1),
-                fontSize = 13.5.sp,
-                lineHeight = 19.sp,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (!record.recalledSummary.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+            // Recent messages preview
+            val previewMessages = remember(row.messagesToday) {
+                row.messagesToday
+                    .filterNot { it.isDeleted && row.recoveredDeletedText != null }
+                    .takeLast(2)
+                    .ifEmpty { row.messagesToday.takeLast(2) }
+            }
+            if (previewMessages.isNotEmpty()) {
+                val annotatedPreview = buildAnnotatedString {
+                    previewMessages.forEachIndexed { idx, msg ->
+                        if (idx > 0) {
+                            withStyle(SpanStyle(color = MutedText)) {
+                                append(" · ")
+                            }
+                        }
+                        if (row.isGroup && msg.sender.isNotBlank()) {
+                            withStyle(SpanStyle(color = MutedText)) {
+                                append("${msg.sender}: ")
+                            }
+                        }
+                        withStyle(SpanStyle(color = SecondaryText)) {
+                            append(cleanDisplayMessageText(msg.body))
+                        }
+                    }
+                }
                 Text(
-                    text = record.recalledSummary,
-                    color = AccentRed,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = annotatedPreview,
+                    fontFamily = NunitoFontFamily,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            if (mediaPaths.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                CapturedMediaStrip(
-                    paths = mediaPaths,
-                    thumbHeight = 88.dp,
-                    onImageClick = onImageClick
+            // Media thumbnails grid (4-column square)
+            if (row.mediaPaths.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                TimelineMediaGrid(
+                    paths = row.mediaPaths,
+                    onMediaClick = onMediaClick
                 )
+            }
+
+            // Recovered deleted message box (Tarçın)
+            if (row.hasDeleted) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Surface(
+                    color = TarcinContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = TarcinText,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(16.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Silinen mesaj kurtarıldı",
+                                fontFamily = NunitoFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TarcinDark
+                            )
+                            val recoveredBody = row.recoveredDeletedText?.takeIf { it.isNotBlank() }
+                            if (recoveredBody != null) {
+                                Text(
+                                    text = "“$recoveredBody”",
+                                    fontFamily = NunitoFontFamily,
+                                    fontSize = 14.sp,
+                                    color = TarcinBodyText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Summary badges: "bugün 9 mesaj", "5 medya"
+            val showCountBadge = row.totalMessageCount > 1
+            val showMediaBadge = row.mediaPaths.isNotEmpty()
+            if (showCountBadge || showMediaBadge) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (showCountBadge) {
+                        val dayPrefix = row.dayLabel.lowercase()
+                        val badgeText = if (row.isGroup && row.uniqueSenderCount > 1) {
+                            "$dayPrefix ${row.totalMessageCount} mesaj · ${row.uniqueSenderCount} kişi"
+                        } else {
+                            "$dayPrefix ${row.totalMessageCount} mesaj"
+                        }
+                        SutluBadge(
+                            text = badgeText,
+                            backgroundColor = SecondaryButtonBg,
+                            contentColor = MutedText
+                        )
+                    }
+                    if (showMediaBadge) {
+                        SutluBadge(
+                            text = "${row.mediaPaths.size} medya",
+                            backgroundColor = CayContainer,
+                            contentColor = CayOnContainer
+                        )
+                    }
+                }
             }
         }
     }
@@ -503,296 +786,355 @@ private fun NotificationCard(
 
 @Composable
 private fun NotificationDetailSheet(
-    record: NotificationRecordEntity,
+    row: TimelineContactRow,
     currentMode: MonitorMode,
-    onCopyAll: () -> Unit,
-    onShareJson: () -> Unit,
+    canOpenInApp: Boolean,
+    onOpenConversation: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onOpenInApp: () -> Unit,
     onExcludeApp: () -> Unit,
     onDelete: () -> Unit,
-    onImageClick: (String) -> Unit,
+    onMediaClick: (String) -> Unit,
     onClose: () -> Unit
 ) {
-    val messages: List<ExtractedMessage> = remember(record.messagesJson) {
-        NotificationRepository.deserializeMessages(record.messagesJson)
-    }
-    val recordMediaPaths = remember(record.mediaPathsJson) {
-        NotificationRepository.deserializeMediaPaths(record.mediaPathsJson)
+    val displayedMessages = remember(row.messagesToday) {
+        row.messagesToday.takeLast(6)
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AppPackageIcon(
-                packageName = record.packageName,
-                fallbackLabel = record.appName,
-                size = 42.dp
+        // Header: Avatar + Name + Subtitle + Close
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ContactAvatarWithBadge(
+                displayName = row.displayName,
+                packageName = row.packageName,
+                appName = row.appName,
+                colorSeed = row.contactId ?: row.conversationKey.hashCode().toLong(),
+                isGroup = row.isGroup,
+                avatarSize = 48.dp,
+                badgeSize = 22.dp
             )
-            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = record.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 17.sp
+                    text = row.displayName,
+                    fontFamily = FrauncesFontFamily,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = EspressoText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${record.appName} (${record.packageName})",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    text = "Zaman: ${formatTimestamp(record.postTime)} · Stil: ${record.styleType}",
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Detayı Kapat", tint = TextMuted)
-            }
-        }
-
-        if (record.isAppRecalled || !record.recalledSummary.isNullOrBlank()) {
-            Surface(
-                color = AccentRed.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.NotificationsOff,
-                        contentDescription = null,
-                        tint = AccentRed,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = record.recalledSummary ?: record.removedReason ?: "Mesaj silindi veya geri çekildi",
-                            color = TextPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (!record.recalledSummary.isNullOrBlank() && !record.removedReason.isNullOrBlank() && record.removedReason != record.recalledSummary) {
-                            Text(
-                                text = record.removedReason,
-                                color = TextMuted,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (record.isViewOnce) {
-            Surface(
-                color = AccentAmber.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (recordMediaPaths.isEmpty()) {
-                        "Tek gönderimlik bildirim: Kaynak uygulama medya pikselini bildirime eklemediyse yalnızca metin/etiket kaydedilebilir."
-                    } else {
-                        "Tek gönderimlik içerik kalıcı olarak yakalandı."
-                    },
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-        }
-
-        val orphanRecordMedia = remember(recordMediaPaths, messages) {
-            val boundPaths = messages.mapNotNull { it.mediaPath }.toSet()
-            recordMediaPaths.filter { it !in boundPaths }
-        }
-        if (orphanRecordMedia.isNotEmpty()) {
-            CapturedMediaStrip(
-                paths = orphanRecordMedia,
-                thumbHeight = 120.dp,
-                onImageClick = onImageClick
-            )
-        }
-
-        HorizontalDivider(color = StrokeSubtle)
-
-        Text(
-            text = "TAM İÇERİK (${messages.size.coerceAtLeast(1)} mesaj / satır)",
-            color = AccentCyan,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        if (messages.isEmpty()) {
-            Surface(
-                color = BgInput,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, StrokeSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = record.body,
-                    color = TextPrimary,
+                    text = "${row.appName} · ${row.dayLabel} ${formatTimeHHmm(row.latestTimestamp)} · ${row.totalMessageCount} mesaj",
+                    fontFamily = NunitoFontFamily,
                     fontSize = 14.sp,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                messages.forEach { msg ->
-                    Surface(
-                        color = BgInput,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (msg.isDeleted) AccentRed.copy(alpha = 0.55f) else StrokeSubtle
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(11.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = msg.sender,
-                                        color = AccentCyan,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    if (msg.isDeleted) {
-                                        MiniBadge(text = "Silindi", color = AccentRed)
-                                    }
-                                    if (msg.isViewOnce) {
-                                        MiniBadge(text = "Tek Gönderimlik", color = AccentAmber)
-                                    }
-                                }
-                                Text(
-                                    text = formatTimestamp(msg.timestamp),
-                                    color = TextMuted,
-                                    fontSize = 10.5.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = msg.body,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp
-                            )
-                            val mediaPath = msg.mediaPath
-                            if (!mediaPath.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                CapturedMediaStrip(
-                                    paths = listOf(mediaPath),
-                                    thumbHeight = 120.dp,
-                                    onImageClick = onImageClick
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!record.subText.isNullOrBlank()) {
-            Text(
-                text = "Alt Bilgi: ${record.subText}",
-                color = TextMuted,
-                fontSize = 12.sp
-            )
-        }
-
-        HorizontalDivider(color = StrokeSubtle)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = onCopyAll,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, StrokeSubtle)
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Kopyala", fontSize = 12.5.sp)
-            }
-
-            OutlinedButton(
-                onClick = onShareJson,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, StrokeSubtle)
-            ) {
-                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Paylaş", fontSize = 12.5.sp)
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = onExcludeApp,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.5f))
-            ) {
-                Icon(Icons.Rounded.Block, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (currentMode == MonitorMode.ALLOWLIST) "Listeden Çıkar" else "Uygulamayı Hariç Tut",
-                    color = AccentAmber,
-                    fontSize = 12.sp,
+                    color = MutedText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            OutlinedButton(
-                onClick = onDelete,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(SecondaryButtonBg)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = AccentRed, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Sil", color = AccentRed, fontSize = 12.5.sp)
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Kapat",
+                    tint = SecondaryText,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
+
+        // Message bubbles box on Süt background
+        Surface(
+            color = SutBackground,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                displayedMessages.forEach { msg ->
+                    val isDeleted = msg.isDeleted
+                    Surface(
+                        color = if (isDeleted) TarcinContainer else BubbleWhite,
+                        shape = RoundedCornerShape(
+                            topStart = 4.dp,
+                            topEnd = 18.dp,
+                            bottomEnd = 18.dp,
+                            bottomStart = 18.dp
+                        ),
+                        border = BorderStroke(1.dp, if (isDeleted) TarcinText.copy(alpha = 0.5f) else CardOutline),
+                        modifier = Modifier.widthIn(max = 290.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (row.isGroup && msg.sender.isNotBlank()) {
+                                Text(
+                                    text = msg.sender,
+                                    fontFamily = NunitoFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = SectionHeaderColor
+                                )
+                            }
+                            if (isDeleted) {
+                                Text(
+                                    text = "Gönderen sildi · kurtarıldı",
+                                    fontFamily = NunitoFontFamily,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = TarcinDark
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                Text(
+                                    text = cleanDisplayMessageText(msg.body),
+                                    fontFamily = NunitoFontFamily,
+                                    fontSize = 15.sp,
+                                    lineHeight = 21.sp,
+                                    color = if (isDeleted) TarcinBodyText else EspressoText,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Text(
+                                    text = formatTimeHHmm(msg.timestamp),
+                                    fontFamily = NunitoFontFamily,
+                                    fontSize = 12.sp,
+                                    color = if (isDeleted) TarcinDark else MutedText
+                                )
+                            }
+                            val mPath = msg.mediaPath
+                            if (!mPath.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                CapturedMediaStrip(
+                                    paths = listOf(mPath),
+                                    thumbHeight = 110.dp,
+                                    onImageClick = onMediaClick
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val boundMedia = displayedMessages.mapNotNull { it.mediaPath }.toSet()
+                val remainingMedia = row.mediaPaths.filter { it !in boundMedia }
+                if (remainingMedia.isNotEmpty()) {
+                    CapturedMediaStrip(
+                        paths = remainingMedia,
+                        thumbHeight = 104.dp,
+                        onImageClick = onMediaClick
+                    )
+                }
+            }
+        }
+
+        // Primary full-width CTA: "Tüm sohbeti aç"
+        Surface(
+            color = KahvePrimary,
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .clickable(onClick = onOpenConversation)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Tüm sohbeti aç",
+                    color = OnPrimaryCream,
+                    fontFamily = NunitoFontFamily,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = OnPrimaryCream,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // 3 square action buttons: Kopyala / Paylaş / Uygulamada aç
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DetailSquareAction(
+                icon = Icons.Rounded.ContentCopy,
+                label = "Kopyala",
+                enabled = true,
+                onClick = onCopy,
+                modifier = Modifier.weight(1f)
+            )
+            DetailSquareAction(
+                icon = Icons.Rounded.Share,
+                label = "Paylaş",
+                enabled = true,
+                onClick = onShare,
+                modifier = Modifier.weight(1f)
+            )
+            DetailSquareAction(
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                label = "Uygulamada aç",
+                enabled = canOpenInApp,
+                onClick = onOpenInApp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Framed secondary list: "X'i kaydetme" / "Bu kaydı sil"
+        Surface(
+            color = Color.Transparent,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, CardOutline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clickable(onClick = onExcludeApp)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Block,
+                        contentDescription = null,
+                        tint = SectionHeaderColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = if (currentMode == MonitorMode.ALLOWLIST) {
+                            "${row.appName}'ı listeden çıkar"
+                        } else {
+                            "${row.appName}'ı kaydetme"
+                        },
+                        fontFamily = NunitoFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EspressoText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 48.dp),
+                    thickness = 1.dp,
+                    color = DividerLine
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clickable(onClick = onDelete)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = ErrorRed,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Bu kaydı sil",
+                        fontFamily = NunitoFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ErrorRed
+                    )
+                }
+            }
+        }
+
+        // Footer metadata: package + style
+        Text(
+            text = "${row.packageName} · ${formatStyleName(row.latestRecord.styleType)}",
+            fontFamily = NunitoFontFamily,
+            fontSize = 12.sp,
+            color = SubtleHintText,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Composable
-private fun MiniBadge(text: String, color: Color) {
+private fun DetailSquareAction(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        color = color.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.4f))
+        color = SecondaryButtonBg.copy(alpha = if (enabled) 1f else 0.55f),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .height(72.dp)
+            .clickable(enabled = enabled, onClick = onClick)
     ) {
-        Text(
-            text = text,
-            color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-        )
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) KahvePrimary else MutedText,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = label,
+                fontFamily = NunitoFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) EspressoText else MutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun formatStyleName(rawStyle: String): String {
+    return when (rawStyle) {
+        "MESSAGING" -> "MessagingStyle"
+        "INBOX" -> "InboxStyle"
+        "BIG_TEXT" -> "BigTextStyle"
+        else -> "Standard"
     }
 }

@@ -25,24 +25,23 @@ class MainActivityComposeTest {
 
     @Test
     fun navigationTabsAndControlsWorkProperly() {
-        composeRule.onNodeWithText("Bildirim Akışı").assertIsDisplayed()
+        composeRule.onNodeWithText("Tüm uygulamalar izleniyor").assertIsDisplayed()
 
         composeRule.onNodeWithText("Sohbetler").performClick()
-        composeRule.onNodeWithText("Sohbet Geçmişi").assertIsDisplayed()
+        composeRule.onNodeWithText("Sohbetler").assertIsDisplayed()
 
         composeRule.onNodeWithText("Uygulamalar").performClick()
-        composeRule.onNodeWithText("Uygulama Kuralları").assertIsDisplayed()
-        composeRule.onNodeWithText("Sadece Seçilenler").performClick()
-        composeRule.onNodeWithText("Mesajlaşmalar").performClick()
-        composeRule.onNodeWithText("Tüm Uygulamalar").performClick()
-        composeRule.onNodeWithText("Tüm Uygulamalar İzleniyor").assertIsDisplayed()
+        composeRule.onNodeWithText("Hangi uygulamaların bildirimleri kaydedilsin?").assertIsDisplayed()
+        composeRule.onNodeWithText("Sadece seçtiklerim").performClick()
+        composeRule.onNodeWithText("Mesajlaşma uygulamaları").performClick()
+        composeRule.onNodeWithText("Hepsi").performClick()
 
         composeRule.onNodeWithText("Ayarlar").performClick()
-        composeRule.onNodeWithText("Ayarlar & Tanılama").assertIsDisplayed()
-        composeRule.onNodeWithText("7 Gün").performClick()
-        composeRule.onNodeWithText("Sınırsız").performClick()
+        composeRule.onNodeWithText("Kayıtları sakla").assertIsDisplayed()
+        composeRule.onNodeWithText("7 gün").performClick()
+        composeRule.onNodeWithText("Süresiz").performClick()
         composeRule.waitUntil(timeoutMillis = 3_000) {
-            composeRule.onAllNodesWithText("Bildirim İzni Ayarları").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Servisi yeniden bağla").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -75,26 +74,24 @@ class MainActivityComposeTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("UI Test Grubu").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("UI Test Grubu", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         // Open detail bottom sheet
-        composeRule.onNodeWithText("UI Test Grubu").performClick()
+        composeRule.onNodeWithText("UI Test Grubu", substring = true).performClick()
         composeRule.waitUntil(timeoutMillis = 3_000) {
-            composeRule.onAllNodesWithText("TAM İÇERİK (2 mesaj / satır)").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Tüm sohbeti aç").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Akşam hazır mıyız?").assertIsDisplayed()
 
-        // Close sheet via close button and inspect Chats tab
-        composeRule.onNodeWithContentDescription("Detayı Kapat").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Sohbetler").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
-            composeRule.onAllNodesWithText("UI Test Grubu").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("UI Test Grubu").performClick()
+        // Open full conversation via CTA button
+        composeRule.onNodeWithText("Tüm sohbeti aç").performClick()
         composeRule.waitUntil(timeoutMillis = 3_000) {
             composeRule.onAllNodesWithText("Selam").fetchSemanticsNodes().isNotEmpty()
         }
+
+        // Navigate back
+        composeRule.onNodeWithContentDescription("Geri").performClick()
+        composeRule.waitForIdle()
 
         runBlocking { repo.clearAll() }
     }

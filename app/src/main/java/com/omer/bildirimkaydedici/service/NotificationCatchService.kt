@@ -1,6 +1,7 @@
 package com.omer.bildirimkaydedici.service
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 class NotificationCatchService : NotificationListenerService() {
 
@@ -56,6 +58,13 @@ class NotificationCatchService : NotificationListenerService() {
         val notif = statusBarNotif.notification ?: return
         val isDiagnostic = notif.channelId == DIAGNOSTIC_CHANNEL_ID
         val isSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+
+        notif.contentIntent?.let { pendingIntent ->
+            val key = statusBarNotif.key
+            if (!key.isNullOrBlank()) {
+                cacheContentIntent(key, pendingIntent)
+            }
+        }
 
         // Check live sibling notifications synchronously before dispatching async IO
         val hasActiveGroupChildren = if (isSummary) {
@@ -127,6 +136,19 @@ class NotificationCatchService : NotificationListenerService() {
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+        private val contentIntentCache = ConcurrentHashMap<String, PendingIntent>()
+
+        internal fun cacheContentIntent(notificationKey: String, intent: PendingIntent) {
+            if (contentIntentCache.size > 200) {
+                val firstKey = contentIntentCache.keys().nextElement()
+                contentIntentCache.remove(firstKey)
+            }
+            contentIntentCache[notificationKey] = intent
+        }
+
+        fun getContentIntent(notificationKey: String): PendingIntent? =
+            contentIntentCache[notificationKey]
 
         fun requestRebind(context: Context, manual: Boolean = false) {
             ListenerHealthController.triggerHealAsync(

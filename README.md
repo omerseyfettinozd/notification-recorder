@@ -23,8 +23,12 @@
   - `BIG_TEXT` ve standart bildirim stillerini tam metniyle kaydeder.
 - **Geri Çekilen / Silinen Bildirim Takibi (`onNotificationRemoved`):**
   - Gönderen veya uygulama tarafından geri çekilen bildirimleri (`REASON_APP_CANCEL` / `REASON_APP_CANCEL_ALL`) işaretler.
+- **Kişi / Grup Rehberi (`ContactResolver`):**
+  - Her kişi ve grup `contacts` + `contact_aliases` tablolarında bir kez tutulur; WhatsApp'ın sohbete özel bildirim etiketi, `shortcutId`, `Person` anahtarı ve normalize edilmiş ad ile eşleşir. "Mehmet (2 mesaj)", "Au: Mehmet" gibi değişen başlıklar ve bildirimden verilen cevaplar ("Siz") hep aynı sohbete düşer.
+  - "WhatsApp" çoklu sohbet özet bildirimi satır satır doğru kişi/gruplara dağıtılır; yanlış bölünen sohbetler elle birleştirilebilir.
 - **Sohbetler Görünümü (`ConversationsScreen`):**
-  - Aynı kişi veya grup sohbetinden gelen mesajları kronolojik sohbet baloncukları altında birleştirir (`uniqueFingerprint` indeksli SQLite deduplication ile mükerrer kayıt oluşturmaz).
+  - Kişi/grup başına tek sohbet; gün ayırıcıları, fotoğraf ızgarası, video ve sesli mesaj oynatıcı, kurtarılan silinmiş mesaj balonu ve sağda kendi cevapların.
+- **"Sütlü Kahve" arayüzü:** süt / krema / kahve / kurabiye paleti, Fraunces + Nunito yazı tipleri (SIL Open Font License 1.1).
 - **Uygulama Bazlı İzleme Kuralları (`AppSelectorScreen`):**
   - **Tüm Uygulamalar** / **Sadece Seçilenler (Allowlist)** / **Seçilenler Hariç (Blocklist)** modları.
   - Cihazdaki tüm uygulamaları gerçek ikonlarıyla listeleme, arama, sistem uygulamaları filtresi ve tek dokunuşla "Mesajlaşmalar" ön seçimi.
@@ -57,7 +61,7 @@ app/src/main/java/com/omer/bildirimkaydedici/
 └── ui/
     ├── MainActivity.kt             # Edge-to-edge Compose host & NavigationBar
     ├── MainViewModel.kt            # StateFlow & reactive filtering
-    ├── theme/                      # Material 3 Dark Studio theme
+    ├── theme/                      # Material 3 "Sütlü Kahve" light theme
     ├── components/                 # AppPackageIcon, StatusPill, EmptyState
     └── screens/                    # Timeline, Conversations, AppSelector, Settings
 ```
