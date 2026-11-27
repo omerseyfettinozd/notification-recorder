@@ -1,62 +1,70 @@
 package com.omer.bildirimkaydedici.service
 
+import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.omer.bildirimkaydedici.room.AppDatabase
 import com.omer.bildirimkaydedici.room.NotificationEntity
+import com.omer.bildirimkaydedici.util.NotificationParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class NotificationCatchService : NotificationListenerService() {
 
-    private val TAG = "NotifCatchService"
+    private val tag = "NotifCatchService"
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var database: AppDatabase
 
     override fun onCreate() {
         super.onCreate()
         database = AppDatabase.getDatabase(applicationContext)
-        Log.d(TAG, "Service Created")
+        Log.d(tag, "Service Created")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
-        
-        sbn?.let {
-            val packageName = it.packageName
-            val notification = it.notification
-            val extras = notification.extras
+        val statusBarNotif = sbn ?: return
+        val notification = statusBarNotif.notification ?: return
+        val extras = notification.extras ?: return
 
-            val title = extras.getString("android.title")
-            val text = extras.getCharSequence("android.text")?.toString()
+        val isSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
 
-            // Filtreleme örneği: Sadece belirli mesajlar veya hepsi
-            if (title != null && text != null) {
-                // Ignore "Checking for new messages" stuff from Whatsapp usually marked as summary
-                if (text == "Checking for new messages" || text == "Yeni mesajlar kontrol ediliyor") {
-                    return
-                }
-                
-                val newNotif = NotificationEntity(
-                    packageName = packageName,
-                    title = title,
-                    text = text,
-                    postTime = it.postTime
-                )
+        val parsed = NotificationParser.parse(
+            packageName = statusBarNotif.packageName,
+            title = title,
+            text = text,
+            bigText = bigText,
+            postTime = statusBarNotif.postTime,
+            isGroupSummary = isSummary
+        ) ?: return
 
-                CoroutineScope(Dispatchers.IO).launch {
-                    database.notificationDao().insert(newNotif)
-                }
-
-                Log.d(TAG, "Saved Notification - Title: $title, Text: $text, Pkg: $packageName")
+        serviceScope.launch {
+            val dao = database.notificationDao()
+            val latest = dao.getLatestNotification()
+            if (NotificationParser.isDuplicate(latest, parsed)) {
+                return@launch
             }
+            dao.insert(
+                NotificationEntity(
+                    packageName = parsed.packageName,
+                    title = parsed.title,
+                    text = parsed.text,
+                    postTime = parsed.postTime
+                )
+            )
+            Log.d(tag, "Saved Notification - Pkg: ${parsed.packageName}, Title: ${parsed.title}")
         }
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        super.onNotificationRemoved(sbn)
-        // Mesaj silindiğinde bir şey yapmamıza gerek yok
-        // Çünkü biz o bildirimi gelir gelmez kendi veritabanımıza kaydettik
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }

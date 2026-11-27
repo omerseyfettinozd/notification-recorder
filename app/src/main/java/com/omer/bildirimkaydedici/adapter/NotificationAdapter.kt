@@ -5,25 +5,28 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import com.omer.bildirimkaydedici.R
 import com.omer.bildirimkaydedici.room.NotificationEntity
+import com.omer.bildirimkaydedici.util.NotificationFilter
 import java.util.Date
 
-class NotificationAdapter : RecyclerView.Adapter<NotificationAdapter.ViewHolder>() {
-
-    private var notifications: List<NotificationEntity> = emptyList()
-
-    fun setNotifications(list: List<NotificationEntity>) {
-        this.notifications = list
-        notifyDataSetChanged()
-    }
+class NotificationAdapter(
+    private val onCopyClick: (NotificationEntity) -> Unit,
+    private val onDeleteClick: (NotificationEntity) -> Unit
+) : ListAdapter<NotificationEntity, NotificationAdapter.ViewHolder>(DIFF_CALLBACK) {
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val tvAppBadge: TextView = view.findViewById(R.id.tvAppBadge)
         val tvPackage: TextView = view.findViewById(R.id.tvPackage)
         val tvTitle: TextView = view.findViewById(R.id.tvTitle)
         val tvText: TextView = view.findViewById(R.id.tvText)
         val tvTime: TextView = view.findViewById(R.id.tvTime)
+        val btnCopy: MaterialButton = view.findViewById(R.id.btnCopy)
+        val btnDelete: MaterialButton = view.findViewById(R.id.btnDelete)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -33,15 +36,26 @@ class NotificationAdapter : RecyclerView.Adapter<NotificationAdapter.ViewHolder>
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val item = notifications[position]
-        
+        val item = getItem(position)
+        holder.tvAppBadge.text = NotificationFilter.friendlyAppName(item.packageName)
         holder.tvPackage.text = item.packageName
         holder.tvTitle.text = item.title
         holder.tvText.text = item.text
-        
-        val dateString = DateFormat.format("dd MMM yyyy, HH:mm", Date(item.postTime)).toString()
-        holder.tvTime.text = dateString
+        holder.tvTime.text = DateFormat.format("dd MMM, HH:mm", Date(item.postTime)).toString()
+
+        holder.btnCopy.setOnClickListener { onCopyClick(item) }
+        holder.btnDelete.setOnClickListener { onDeleteClick(item) }
     }
 
-    override fun getItemCount() = notifications.size
+    companion object {
+        private val DIFF_CALLBACK = object : DiffUtil.ItemCallback<NotificationEntity>() {
+            override fun areItemsTheSame(oldItem: NotificationEntity, newItem: NotificationEntity): Boolean {
+                return oldItem.id == newItem.id
+            }
+
+            override fun areContentsTheSame(oldItem: NotificationEntity, newItem: NotificationEntity): Boolean {
+                return oldItem == newItem
+            }
+        }
+    }
 }
